@@ -159,8 +159,9 @@ export class LaravelMap implements vscode.CodeLensProvider, vscode.Disposable {
     if (this.panel) this.render(this.shown);
   }
 
-  saved(document: vscode.TextDocument): void {
-    if (!this.root || !document.fileName.endsWith(".php") || this.outside(document.fileName) || !vscode.workspace.getConfiguration("laravelMap").get("readOnSave")) return;
+  /** A file was saved here, or changed by another program, such as a switch to another branch. */
+  touched(path: string): void {
+    if (!this.root || !path.endsWith(".php") || this.outside(path) || /[\\/](vendor|storage|node_modules)[\\/]/.test(path.slice(this.root.length)) || !vscode.workspace.getConfiguration("laravelMap").get("readOnSave")) return;
     clearTimeout(this.timer);
     this.timer = setTimeout(() => void this.read(), 400);
   }
@@ -259,12 +260,14 @@ export class LaravelMap implements vscode.CodeLensProvider, vscode.Disposable {
 
 export function activate(context: vscode.ExtensionContext): LaravelMap {
   const map = new LaravelMap(context), command = (name: string, run: (...given: never[]) => unknown) => vscode.commands.registerCommand(`laravelMap.${name}`, run);
+  const watcher = vscode.workspace.createFileSystemWatcher("**/*.php");
   context.subscriptions.push(
     map,
     command("open", (place?: Place) => map.open(place)), command("find", () => map.find()), command("export", () => map.export()), command("choose", () => map.choose()),
     command("refresh", () => (map.root ? map.read() : map.start())),
     vscode.languages.registerCodeLensProvider({ scheme: "file", pattern: "**/*.php" }, map),
-    vscode.workspace.onDidSaveTextDocument((d) => map.saved(d)),
+    watcher, watcher.onDidChange((u) => map.touched(u.fsPath)), watcher.onDidCreate((u) => map.touched(u.fsPath)), watcher.onDidDelete((u) => map.touched(u.fsPath)),
+    vscode.workspace.onDidSaveTextDocument((d) => map.touched(d.fileName)),
     vscode.workspace.onDidChangeWorkspaceFolders(() => void map.start()),
     vscode.workspace.onDidChangeConfiguration((e) => { if (e.affectsConfiguration("laravelMap.codeLens")) map.refreshLenses(); }),
   );
