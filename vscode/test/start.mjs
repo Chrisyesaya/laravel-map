@@ -11,7 +11,7 @@ cpSync(resolve(here, "../../test/shop"), join(temp, "my shop"), { recursive: tru
 const env = { ...process.env, LARAVEL_MAP_REPORT: report };
 for (const name of Object.keys(env)) if (/^(ELECTRON_|VSCODE_)/.test(name)) delete env[name];
 const { status } = spawnSync(code, [join(temp, "my shop"), `--extensionDevelopmentPath=${resolve(process.argv[2] ?? join(here, ".."))}`, `--extensionTestsPath=${join(here, "run.cjs")}`, `--user-data-dir=${join(temp, "user")}`, `--extensions-dir=${join(temp, "extensions")}`,
-  "--disable-workspace-trust", "--skip-welcome", "--skip-release-notes", "--disable-updates", "--disable-telemetry"], { env, timeout: 90_000, stdio: "ignore" });
+  ...(process.platform === "linux" ? ["--no-sandbox", "--disable-gpu"] : []), "--disable-workspace-trust", "--skip-welcome", "--skip-release-notes", "--disable-updates", "--disable-telemetry"], { env, timeout: 90_000, stdio: "ignore" });
 console.log(existsSync(report) ? readFileSync(report, "utf8") : "VS Code did not run the tests.");
 try { rmSync(temp, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 }); } catch { /* Windows may still hold a file */ }
 process.exit(status ?? 1);

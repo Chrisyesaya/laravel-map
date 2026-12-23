@@ -32,7 +32,7 @@ export function page(result: Result, root: string | null, editor?: { nonce: stri
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src ${editor ? `'nonce-${editor.nonce}'` : "'unsafe-inline'"}; style-src 'unsafe-inline'">
-<title>${title} · Laravel map</title>
+<title>${title} · Laravel Map</title>
 <style>${read("style.css")}</style>
 </head>
 <body>

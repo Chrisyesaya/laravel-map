@@ -11,7 +11,8 @@ Open the folder of a Laravel project and click the **Laravel Map** icon in the a
 - **Above each controller method**: which API it answers, and what it changes. Click it to see the map.
 - **Find API or Table** in the command palette (`Ctrl+Shift+P`) also searches names of columns.
 - The map is read again when a PHP file changes, also when you switch to another branch.
-- **Save Map as HTML** makes one file that opens in any browser. It contains parts of your code.
+- **Save Map as HTML** makes one file that opens in any browser. It contains parts of your code, so look at it
+  before you share it.
 
 PHP is not needed. The project is only read: none of its code runs, no database is opened, and nothing
 leaves the computer.

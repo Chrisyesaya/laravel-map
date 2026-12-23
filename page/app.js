@@ -179,7 +179,7 @@ function openTable(name) { if (!byName.has(name)) return; if (state.table !== na
 
 const everything = h("label", { class: "check" }, h("input", { type: "checkbox", onchange: (e) => { state.all = e.target.checked; drawTables(); } }), "Show all tables");
 document.body.append(...[
-  !editor && h("aside", null, h("div", { class: "brand" }, h("strong", null, DATA.project), h("small", null, "Laravel map, prototype")), tabs, search, list,
+  !editor && h("aside", null, h("div", { class: "brand" }, h("strong", null, DATA.project), h("small", null, "Laravel Map")), tabs, search, list,
     DATA.problems.length > 0 && h("details", { class: "problems" }, h("summary", null, many(DATA.problems.length, "file or line"), " could not be read"), h("ul", null, DATA.problems.map((p) => h("li", null, p.text, " ", h("span", { class: "muted" }, `${p.file}:${p.line}`)))))),
   main,
   h("section", { class: "diagram", "aria-label": "Tables" }, h("div", { class: "bar" }, h("ul", { class: "legend" }, Object.entries(LETTER).map(([key, letter]) => h("li", null, h("i", { class: `mark ${key}` }, letter), MEANING[key]))), everything,

@@ -2,7 +2,7 @@
 // made up here. Whoever makes the code knows which tables each API uses, so the result can be checked.
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { cpus, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { analyze } from "../src/analyze.ts";
 
@@ -65,5 +65,8 @@ if (process.argv[2] === "one") {
   } finally { rmSync(root, { recursive: true, force: true }); }
 } else {
   // One process for each size, so that the memory of one does not count for the next.
-  console.table((process.argv.slice(2).length ? process.argv.slice(2) : ["20", "100", "200", "400"]).map((n) => JSON.parse(spawnSync(process.execPath, [import.meta.filename, "one", n], { encoding: "utf8" }).stdout)));
+  const rows = (process.argv.slice(2).length ? process.argv.slice(2) : ["20", "100", "400", "800"]).map((n) => JSON.parse(spawnSync(process.execPath, [import.meta.filename, "one", n], { encoding: "utf8", maxBuffer: 1e8 }).stdout));
+  console.log(`Node ${process.versions.node}, ${cpus()[0]?.model.trim()}\n\n| ${Object.keys(rows[0]).join(" | ")} |\n|${Object.keys(rows[0]).map(() => "---|").join("")}`);
+  for (const row of rows) console.log(`| ${Object.values(row).join(" | ")} |`);
+  if (rows.some((r) => r["exactly right"] !== "100.0%")) process.exitCode = 1;
 }

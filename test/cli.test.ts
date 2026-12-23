@@ -71,3 +71,9 @@ test("changes nothing in the project", () => {
   run(shop, "--json");
   assert.deepEqual(list(shop), before);
 });
+
+test("the versions of the tool, the extension and the changelog fit together", () => {
+  const read = (name: string) => readFileSync(new URL(`../${name}`, import.meta.url), "utf8"), { version } = JSON.parse(read("package.json"));
+  assert.equal(JSON.parse(read("vscode/package.json")).version, version);
+  assert.ok(read("CHANGELOG.md").includes(`\n## ${version}\n`));
+});
