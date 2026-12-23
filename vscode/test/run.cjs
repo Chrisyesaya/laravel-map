@@ -86,6 +86,18 @@ const tests = {
     assert.equal(map.worker, null);
     assert.equal(map.error, null);
   },
+  async "a map that is opened while the project is read again shows what was asked for"(map) {
+    for (const again of [() => map.fill(map.result), () => vscode.commands.executeCommand("laravelMap.open", { table: "orders" })]) {
+      map.panel?.dispose();
+      await until("closed", () => !map.panel);
+      await vscode.commands.executeCommand("laravelMap.open", { table: "sessions" });
+      await again(); // before the page has started
+      const wanted = again.toString().includes("orders") ? "orders" : "sessions";
+      await until(wanted, () => map.shown?.table === wanted);
+      await new Promise((r) => setTimeout(r, 500));
+      assert.equal(map.shown.table, wanted);
+    }
+  },
   async "a closed map can be opened again"(map) {
     map.panel.dispose();
     await until("closed", () => !map.panel);

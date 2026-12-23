@@ -86,6 +86,10 @@ export class LaravelMap implements vscode.CodeLensProvider, vscode.Disposable {
   panel: vscode.WebviewPanel | null = null;
   /** The last place that the map reported to show. */
   shown: Place | null = null;
+  /** The place that was asked for last. The page may not have shown it yet. */
+  private wanted: Place | null = null;
+  /** The page has started, and hears messages. */
+  private ready = false;
   /** The last problem while reading, for messages and tests. */
   error: string | null = null;
   private worker: Worker | null = null;
@@ -140,10 +144,10 @@ export class LaravelMap implements vscode.CodeLensProvider, vscode.Disposable {
     this.worker = null;
     this.error = null;
     this.result = result;
+    this.fill(result);
     await this.state("ready");
     this.log.appendLine(`${root}: ${many(result.apis.length, "API")}, ${many(result.tables.length, "table")}, ${Date.now() - begin} ms`);
     for (const p of result.problems) this.log.appendLine(`  ${p.file}:${p.line} ${p.text}`);
-    this.fill(result);
   }
 
   private fill(result: Result): void {
@@ -156,7 +160,7 @@ export class LaravelMap implements vscode.CodeLensProvider, vscode.Disposable {
     const { length } = result.problems;
     this.apiView.message = length ? `${many(length, "place")} could not be read. See Output, Laravel Map.` : result.apis.length ? undefined : "No API was found in the routes folder.";
     this.lensesChanged.fire();
-    if (this.panel) this.render(this.shown);
+    if (this.panel) this.render();
   }
 
   /** A file was saved here, or changed by another program, such as a switch to another branch. */
@@ -171,32 +175,39 @@ export class LaravelMap implements vscode.CodeLensProvider, vscode.Disposable {
   // -- the map --------------------------------------------------------------------
   open(place?: Place): void {
     if (!this.result) { void vscode.window.showInformationMessage(this.root ? "The project is still being read, or could not be read." : "No Laravel project is open."); return; }
+    if (place) this.wanted = place;
     if (this.panel) {
       this.panel.reveal(undefined, true);
-      if (place) void this.panel.webview.postMessage(place);
+      if (place && this.ready) void this.panel.webview.postMessage(place);
       return;
     }
     const beside = vscode.window.activeTextEditor ? vscode.ViewColumn.Beside : vscode.ViewColumn.Active;
     this.panel = vscode.window.createWebviewPanel("laravelMap", "Laravel Map", { viewColumn: beside, preserveFocus: true }, { enableScripts: true, retainContextWhenHidden: true, localResourceRoots: [] });
     this.panel.iconPath = vscode.Uri.joinPath(this.context.extensionUri, "media", "icon.png");
-    this.panel.onDidDispose(() => { this.panel = null; this.shown = null; });
+    this.panel.onDidDispose(() => { this.panel = null; this.shown = null; this.wanted = null; });
     this.panel.webview.onDidReceiveMessage((m) => void this.receive(m));
-    this.render(place ?? null);
+    this.render();
   }
 
-  private render(place: Place | null): void {
-    this.panel!.webview.html = page(this.result!, null, { nonce: randomBytes(16).toString("hex"), open: place });
+  private render(): void {
+    this.ready = false;
+    this.panel!.webview.html = page(this.result!, null, { nonce: randomBytes(16).toString("hex"), open: this.wanted });
   }
 
   async receive(message: { show?: Place; file?: string; line?: number }): Promise<void> {
     if (message.show) {
-      this.shown = message.show;
+      const first = !this.ready, asked = this.wanted;
+      this.ready = true;
+      if (first && asked && this.has(asked) && JSON.stringify(asked) !== JSON.stringify(message.show)) { void this.panel?.webview.postMessage(asked); return; } // asked for while the page was starting
+      this.shown = this.wanted = message.show;
       const id = "api" in message.show ? message.show.api : message.show.table, [view, tree] = "api" in message.show ? [this.apiView, this.apis] : [this.tableView, this.tables];
       if (this.panel) this.panel.title = id;
       const item = tree.item(id);
       if (item && view.visible) await view.reveal(item, { select: true, focus: false });
     } else if (typeof message.file === "string") await this.show(message.file, Number(message.line) || 1);
   }
+
+  private has(place: Place): boolean { return Boolean("api" in place ? this.apis.item(place.api) : this.tables.item(place.table)); }
 
   /** Opens the code next to the map, never on top of it. */
   async show(file: string, line: number): Promise<void> {

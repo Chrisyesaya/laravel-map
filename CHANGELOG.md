@@ -21,6 +21,9 @@ Maps of 0.1.0 can miss tables. Reading a project again with this version is wort
 - Tables with the same name on two connections or in two databases were mixed up.
 - Migrations with loops, constants, helper methods, `foreignIdFor`, `dropMorphs` or plain SQL.
 
+- In VS Code, a map that was opened while the project was being read could show the first API instead of the one that
+  was clicked.
+
 ### Added
 
 - Schema dumps, and folders and files that `composer.json` loads.
