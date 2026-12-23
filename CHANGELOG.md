@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.0
 
 Maps of 0.1.0 can miss tables. Reading a project again with this version is worthwhile.
 

@@ -1,6 +1,6 @@
 {
   "name": "laravel-map",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "Prototype: which tables and columns does each API of a Laravel project use?",
   "type": "module",
