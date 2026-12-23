@@ -1,6 +1,10 @@
 // The page: APIs or tables on the left, the flow in the middle, the tables on the right.
 const DATA = JSON.parse(document.getElementById("data").textContent);
 
+// Steps are written once and named by their number. Inner steps come before those that hold them.
+for (const step of DATA.steps) step.steps = step.steps?.map((n) => DATA.steps[n]);
+for (const api of DATA.apis) api.steps = api.steps.map((n) => DATA.steps[n]);
+
 /** Inside VS Code, the lists stand in its side bar and files open in the editor. */
 const editor = globalThis.acquireVsCodeApi?.() ?? null;
 
@@ -80,13 +84,21 @@ function columns(step) {
   const list = (names, kind) => names?.length > 0 && h("span", { class: `cols ${kind}` }, h("b", null, kind === "write" ? "changes" : "uses"), ` ${names.join(", ")}`);
   return parts(step).map((p) => h("div", { class: "touch" }, h("button", { class: "table", type: "button", onclick: () => openTable(p.table) }, p.table), list(p.reads, "read"), list(p.writes, "write")));
 }
-const size = (steps) => steps.reduce((n, s) => n + 1 + size(s.steps ?? []), 0);
+const sizes = new Map();
+const size = (steps) => steps.reduce((n, s) => { if (!sizes.has(s)) sizes.set(s, 1 + size(s.steps ?? [])); return n + sizes.get(s); }, 0);
+/** What is folded is drawn when it is opened, since a large API has thousands of steps. */
+function folding(title, steps, open) {
+  const box = h("details", { open, class: "inside" }, h("summary", null, title)), fill = () => { if (box.open && box.children.length === 1) box.append(flowView(steps)); };
+  box.addEventListener("toggle", fill);
+  fill();
+  return box;
+}
 function stepView(step) {
   const inner = step.steps?.length > 0, folded = inner && (["call", "job", "event", "observer"].includes(step.kind) && size(step.steps) > 8 || step.kind === "auth");
   const box = h("div", { class: "box" }, h("div", { class: "line" }, h("span", { class: "kind" }, NAMES[step.kind]), h("span", { class: ["if", "loop", "leave"].includes(step.kind) ? "text code" : "text" }, ["respond", "stop"].includes(step.kind) ? step.text.replace(/^(Answer|Stop) /, "") : step.text), place(step)), columns(step),
     step.sql && h("details", { class: "sql" }, h("summary", null, "SQL"), h("pre", null, step.sql)));
   const item = h("li", { class: `step ${GROUP[step.kind] ?? ""}` }, box,
-    inner && h("details", { open: !folded, class: "inside" }, h("summary", null, step.kind === "if" ? "then" : step.kind === "transaction" ? "inside the transaction" : step.kind === "loop" ? "each time" : many(size(step.steps), "step")), flowView(step.steps)));
+    inner && folding(step.kind === "if" ? "then" : step.kind === "transaction" ? "inside the transaction" : step.kind === "loop" ? "each time" : many(size(step.steps), "step"), step.steps, !folded));
   if (step.table) {
     box.addEventListener("pointerenter", () => { hovered = step; erd?.redraw(); });
     box.addEventListener("pointerleave", () => { hovered = null; erd?.redraw(); });
