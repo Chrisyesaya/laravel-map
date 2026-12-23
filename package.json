@@ -1,0 +1,28 @@
+{
+  "name": "laravel-map",
+  "version": "0.0.1",
+  "private": true,
+  "description": "Prototype: which tables and columns does each API of a Laravel project use?",
+  "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "map": "node src/cli.ts",
+    "test": "node --test test/*.test.ts",
+    "types": "tsc",
+    "extension": "node vscode/build.mjs",
+    "test:extension": "node vscode/build.mjs && node vscode/test/start.mjs",
+    "package": "node vscode/build.mjs && cd vscode && vsce package --no-dependencies --skip-license --allow-missing-repository --out ../laravel-map.vsix"
+  },
+  "dependencies": {
+    "php-parser": "^3.7.0"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "@types/vscode": "1.95.0",
+    "@vscode/vsce": "4.1.1",
+    "esbuild": "0.28.2",
+    "typescript": "5.9"
+  }
+}

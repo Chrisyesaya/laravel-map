@@ -1,0 +1,55 @@
+{
+  "name": "laravel-map",
+  "displayName": "Laravel Map",
+  "description": "See for each API of a Laravel project what its code does, and which tables and columns it reads, changes and sends.",
+  "version": "0.1.0",
+  "publisher": "chrisyesaya",
+  "private": true,
+  "license": "Apache-2.0",
+  "icon": "media/icon.png",
+  "categories": ["Visualization", "Programming Languages"],
+  "keywords": ["laravel", "php", "api", "database", "schema"],
+  "engines": { "vscode": "^1.95.0" },
+  "main": "./dist/extension.cjs",
+  "extensionKind": ["workspace"],
+  "activationEvents": ["workspaceContains:composer.json", "workspaceContains:*/composer.json"],
+  "capabilities": {
+    "untrustedWorkspaces": { "supported": true },
+    "virtualWorkspaces": { "supported": false, "description": "The project has to be a folder on a disk." }
+  },
+  "contributes": {
+    "viewsContainers": { "activitybar": [{ "id": "laravelMap", "title": "Laravel Map", "icon": "media/map.svg" }] },
+    "views": {
+      "laravelMap": [
+        { "id": "laravelMap.apis", "name": "APIs" },
+        { "id": "laravelMap.tables", "name": "Tables" }
+      ]
+    },
+    "viewsWelcome": [
+      { "view": "laravelMap.apis", "contents": "No Laravel project was found in this folder. It needs composer.json and a routes folder.\n[Open Folder](command:vscode.openFolder)", "when": "laravelMap.state == none" },
+      { "view": "laravelMap.apis", "contents": "The project could not be read.\n[Try Again](command:laravelMap.refresh)", "when": "laravelMap.state == failed" }
+    ],
+    "commands": [
+      { "command": "laravelMap.find", "title": "Find API or Table", "category": "Laravel Map", "icon": "$(search)" },
+      { "command": "laravelMap.open", "title": "Open Map", "category": "Laravel Map", "icon": "$(open-preview)" },
+      { "command": "laravelMap.refresh", "title": "Read Project Again", "category": "Laravel Map", "icon": "$(refresh)" },
+      { "command": "laravelMap.export", "title": "Save Map as HTML", "category": "Laravel Map" },
+      { "command": "laravelMap.choose", "title": "Choose Project", "category": "Laravel Map" }
+    ],
+    "menus": {
+      "view/title": [
+        { "command": "laravelMap.find", "when": "view == laravelMap.apis", "group": "navigation@1" },
+        { "command": "laravelMap.refresh", "when": "view == laravelMap.apis", "group": "navigation@2" },
+        { "command": "laravelMap.export", "when": "view == laravelMap.apis", "group": "2" },
+        { "command": "laravelMap.choose", "when": "view == laravelMap.apis", "group": "2" }
+      ]
+    },
+    "configuration": {
+      "title": "Laravel Map",
+      "properties": {
+        "laravelMap.codeLens": { "type": "boolean", "default": true, "description": "Show above each controller method which API it answers." },
+        "laravelMap.readOnSave": { "type": "boolean", "default": true, "description": "Read the project again after a PHP file is saved." }
+      }
+    }
+  }
+}

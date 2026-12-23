@@ -1,0 +1,8 @@
+node_modules/
+vscode/dist/
+vscode/page/
+vscode/LICENSE
+vscode/THIRD-PARTY.md
+*.vsix
+# Maps contain parts of the code of the project that was read.
+/*.html

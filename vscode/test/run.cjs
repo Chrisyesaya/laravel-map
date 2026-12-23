@@ -1,0 +1,94 @@
+// Runs inside VS Code, started by test/start.mjs with a copy of test/shop as the open folder.
+const assert = require("node:assert/strict");
+const { readFileSync, writeFileSync } = require("node:fs");
+const { join } = require("node:path");
+const vscode = require("vscode");
+
+const until = async (what, check) => { for (let i = 0; i < 300; i++) { const value = await check(); if (value) return value; await new Promise((r) => setTimeout(r, 100)); } throw new Error(`Waited in vain: ${what}`); };
+
+const tests = {
+  async "the project is found and read"(map) {
+    await until("the result", () => map.result);
+    assert.equal(map.result.apis.length, 18);
+    assert.ok(!map.apiView.message);
+    assert.equal(map.apis.roots.flatMap((g) => g.apis).length, 18);
+    assert.equal(map.tables.roots.length, 12);
+  },
+  async "opening a map reports the place, and the page works under its content policy"(map) {
+    await vscode.commands.executeCommand("laravelMap.open", { api: "GET /api/legacy" });
+    await until("the page", () => map.shown?.api === "GET /api/legacy");
+    assert.equal(map.panel.title, "GET /api/legacy");
+  },
+  async "an open map moves to another place"(map) {
+    const { panel } = map;
+    await vscode.commands.executeCommand("laravelMap.open", { table: "sessions" });
+    await until("the table", () => map.shown?.table === "sessions");
+    assert.equal(map.panel, panel);
+  },
+  async "a step opens its line next to the map"(map) {
+    const step = map.result.apis.find((a) => a.id === "GET /api/legacy").steps.find((s) => s.table);
+    await map.receive({ file: step.file, line: step.line });
+    const editor = vscode.window.activeTextEditor;
+    assert.ok(editor.document.fileName.endsWith("LegacyController.php"));
+    assert.equal(editor.selection.active.line, step.line - 1);
+    assert.notEqual(editor.viewColumn, map.panel.viewColumn);
+  },
+  async "files outside the project are not opened"(map) {
+    const before = vscode.window.activeTextEditor.document.fileName;
+    for (const file of ["../secret.txt", "C:/Windows/win.ini", "/etc/passwd"]) await map.receive({ file, line: 1 });
+    assert.equal(vscode.window.activeTextEditor.document.fileName, before);
+  },
+  async "controller methods say which API they answer"() {
+    const { document } = vscode.window.activeTextEditor;
+    const lenses = await vscode.commands.executeCommand("vscode.executeCodeLensProvider", document.uri, 50);
+    assert.equal(lenses.length, 3);
+    for (const lens of lenses) assert.match(document.lineAt(lens.range.start.line).text, /function (index|update|totals)\(/);
+    assert.ok(lenses.some((l) => /^PATCH \/api\/legacy\/\{id\}: changes old_unit, uses 1 table$/.test(l.command.title)), lenses.map((l) => l.command.title).join("\n"));
+  },
+  async "saving a file reads the project again, and the map stays where it was"(map) {
+    const old = map.result, path = join(map.root, "routes", "api.php");
+    const document = await vscode.workspace.openTextDocument(path), edit = new vscode.WorkspaceEdit();
+    edit.insert(document.uri, new vscode.Position(document.lineCount, 0), "\nRoute::get('/added', [\\App\\Http\\Controllers\\LegacyController::class, 'index']);\n");
+    await vscode.workspace.applyEdit(edit);
+    map.shown = null;
+    const place = { table: "sessions" };
+    map.shown = place;
+    await document.save();
+    await until("the new result", () => map.result !== old);
+    assert.ok(map.result.apis.some((a) => a.id === "GET /api/added"));
+    await until("the same place", () => map.shown !== place && map.shown?.table === "sessions");
+  },
+  async "a file that is half written does not break the map"(map) {
+    const old = map.result, path = join(map.root, "app", "Http", "Controllers", "LegacyController.php"), code = readFileSync(path, "utf8");
+    writeFileSync(path, code.slice(0, code.length / 2));
+    await map.read();
+    assert.notEqual(map.result, old);
+    assert.match(map.apiView.message, /could not be read/);
+    writeFileSync(path, code);
+    await map.read();
+    assert.ok(!map.apiView.message);
+    assert.equal(map.error, null);
+  },
+  async "two readings at once end with one result"(map) {
+    await Promise.all([map.read(), map.read(), map.read()]);
+    assert.equal(map.worker, null);
+    assert.equal(map.error, null);
+  },
+  async "a closed map can be opened again"(map) {
+    map.panel.dispose();
+    await until("closed", () => !map.panel);
+    await vscode.commands.executeCommand("laravelMap.open", { api: "GET /api/added" });
+    await until("open", () => map.shown?.api === "GET /api/added");
+  },
+};
+
+exports.run = async () => {
+  const lines = [], map = await vscode.extensions.getExtension("chrisyesaya.laravel-map").activate();
+  let failed = 0;
+  for (const [name, test] of Object.entries(tests)) {
+    const begin = Date.now();
+    try { await test(map); lines.push(`ok    ${name} (${Date.now() - begin} ms)`); } catch (error) { failed++; lines.push(`FAIL  ${name}\n${error.stack}`); }
+  }
+  writeFileSync(process.env.LARAVEL_MAP_REPORT, lines.join("\n") + "\n");
+  if (failed) throw new Error(`${failed} tests failed`);
+};

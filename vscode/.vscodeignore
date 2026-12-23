@@ -1,0 +1,8 @@
+**
+!dist/**
+!page/**
+!media/**
+!package.json
+!README.md
+!LICENSE
+!THIRD-PARTY.md
