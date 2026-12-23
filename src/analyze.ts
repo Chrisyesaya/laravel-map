@@ -1,7 +1,7 @@
 // Everything about a project in one plain structure, for the page and for other tools.
 import { Project } from "./project.ts";
 import { readModels, readRoutes, readSchema } from "./schema.ts";
-import type { Problem, Reference } from "./schema.ts";
+import type { Problem, Reference, Table } from "./schema.ts";
 import { Tracer } from "./flow.ts";
 import type { Step } from "./flow.ts";
 
@@ -10,12 +10,12 @@ export interface Api { id: string; method: string; uri: string; handler: string;
 export interface Result { project: string; apis: Api[]; problems: Problem[];
   tables: { name: string; model: string | null; inferred: boolean; place: string; columns: { name: string; type: string; nullable: boolean; references: Reference | null }[] }[] }
 
-export function analyze(root: string, name: string): Result {
+export function analyze(root: string, name: string, remember = true): Result {
   const project = new Project(root), schema = readSchema(project), models = readModels(project), routes = readRoutes(project);
-  const tracer = new Tracer(project, schema.tables, models);
+  const tracer = new Tracer(project, schema.tables, models, remember);
   const count = (steps: Step[]): number => steps.reduce((n, s) => n + (s.kind === "unsure" ? 1 : 0) + count(s.steps ?? []), 0);
   const owner = new Map([...models.values()].map((m) => [m.table, m.klass.short]));
-  return {
+  const result: Result = {
     project: name,
     apis: routes.routes.map((route) => {
       const { handler } = route;
@@ -29,7 +29,37 @@ export function analyze(root: string, name: string): Result {
         steps: flow.steps, unsure: count(flow.steps),
         tables: [...[...flow.tables].map((t) => [...t, false] as const), ...[...flow.middleware].map((t) => [...t, true] as const)].map(([table, u, middleware]) => ({ name: table, middleware, read: [...u.read].sort(), write: [...u.write].sort(), sent: [...u.sent].sort(), actions: [...u.actions] })) };
     }),
-    tables: [...schema.tables.values()].map((t) => ({ name: t.name, model: owner.get(t.name) ?? null, inferred: Boolean(t.inferred), place: t.place ?? "", columns: [...t.columns.values()] })),
+    tables: [...schema.tables.values()].map((t) => ({ name: t.name, model: owner.get(t.name) ?? null, inferred: Boolean(t.inferred), place: [t.connection, t.path].filter(Boolean).join(" · "), columns: [...t.columns.values()] })),
     problems: [...schema.problems, ...routes.problems, ...project.broken.map((b) => ({ text: `Could not be read: ${b.reason}`, file: b.path, line: 0 }))],
   };
+  settleNames(result, schema.tables);
+  return result;
+}
+
+/** Tables with the same name get names that do not depend on which one was read first: the one on the usual
+ * connection keeps the plain name, the others are "connection:name". */
+function settleNames(result: Result, tables: Map<string, Table>): void {
+  const names = new Map<string, string>();
+  for (const base of new Set([...tables.keys()].filter((k) => k.includes(":")).map((k) => k.slice(k.lastIndexOf(":") + 1)))) {
+    const same = [...tables.values()].filter((t) => t.name === base || t.name.endsWith(`:${base}`)), several = new Set(same.map((t) => t.connection)).size > 1;
+    for (const t of same) {
+      const place = several && same.filter((o) => o.connection === t.connection).length === 1 ? t.connection : [t.connection, t.path].filter(Boolean).join(".");
+      names.set(t.name, place ? `${place}:${base}` : base);
+    }
+  }
+  if (![...names].some(([a, b]) => a !== b)) return;
+  const now = (key: string) => names.get(key) ?? key;
+  const words = new RegExp(`(?<![\\w:.])(${[...names.keys()].sort((a, b) => b.length - a.length).map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})(?![\\w:])`, "g");
+  const seen = new Set<Step>(); // APIs that call the same helper share its steps
+  const visit = (steps: Step[]): void => {
+    for (const s of steps) {
+      if (seen.has(s)) continue;
+      seen.add(s);
+      if (s.table) { s.table = now(s.table); s.text = s.text.replace(words, now); }
+      for (const t of s.also ?? []) t.table = now(t.table);
+      visit(s.steps ?? []);
+    }
+  };
+  for (const api of result.apis) { visit(api.steps); for (const t of api.tables) t.name = now(t.name); }
+  for (const t of result.tables) { t.name = now(t.name); for (const c of t.columns) if (c.references) c.references = { ...c.references, table: now(c.references.table) }; }
 }

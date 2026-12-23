@@ -1,6 +1,6 @@
 // Runs inside VS Code, started by test/start.mjs with a copy of test/shop as the open folder.
 const assert = require("node:assert/strict");
-const { readFileSync, writeFileSync } = require("node:fs");
+const { mkdirSync, readFileSync, writeFileSync } = require("node:fs");
 const { join } = require("node:path");
 const vscode = require("vscode");
 
@@ -58,6 +58,18 @@ const tests = {
     assert.ok(map.result.apis.some((a) => a.id === "GET /api/added"));
     await until("the same place", () => map.shown !== place && map.shown?.table === "sessions");
   },
+  async "a file that another program changes is noticed, and one in storage is not"(map) {
+    await new Promise((r) => setTimeout(r, 1000)); // the events of the test before
+    await map.read();
+    let old = map.result;
+    mkdirSync(join(map.root, "storage", "framework", "views"), { recursive: true });
+    writeFileSync(join(map.root, "storage", "framework", "views", "a.php"), "<?php echo 1;");
+    await new Promise((r) => setTimeout(r, 2000));
+    assert.equal(map.result, old);
+    const path = join(map.root, "routes", "api.php"), code = readFileSync(path, "utf8");
+    writeFileSync(path, `${code}\nRoute::get('/outside', [\\App\\Http\\Controllers\\LegacyController::class, 'index']);\n`);
+    await until("the new result", () => map.result !== old && map.result.apis.some((a) => a.id === "GET /api/outside"));
+  },
   async "a file that is half written does not break the map"(map) {
     const old = map.result, path = join(map.root, "app", "Http", "Controllers", "LegacyController.php"), code = readFileSync(path, "utf8");
     writeFileSync(path, code.slice(0, code.length / 2));
@@ -73,6 +85,18 @@ const tests = {
     await Promise.all([map.read(), map.read(), map.read()]);
     assert.equal(map.worker, null);
     assert.equal(map.error, null);
+  },
+  async "a map that is opened while the project is read again shows what was asked for"(map) {
+    for (const again of [() => map.fill(map.result), () => vscode.commands.executeCommand("laravelMap.open", { table: "orders" })]) {
+      map.panel?.dispose();
+      await until("closed", () => !map.panel);
+      await vscode.commands.executeCommand("laravelMap.open", { table: "sessions" });
+      await again(); // before the page has started
+      const wanted = again.toString().includes("orders") ? "orders" : "sessions";
+      await until(wanted, () => map.shown?.table === wanted);
+      await new Promise((r) => setTimeout(r, 500));
+      assert.equal(map.shown.table, wanted);
+    }
   },
   async "a closed map can be opened again"(map) {
     map.panel.dispose();

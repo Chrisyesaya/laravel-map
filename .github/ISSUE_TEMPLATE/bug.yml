@@ -1,0 +1,24 @@
+name: Something is wrong
+description: The map misses something, shows something that is not there, or does not open
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: Please use made-up names. Do not post code, names or data of a company, and look for passwords before you paste.
+  - type: textarea
+    id: code
+    attributes:
+      label: The smallest PHP that shows it
+      description: A route, a method and the model or migration are often enough.
+      render: php
+  - type: textarea
+    id: expected
+    attributes:
+      label: What the map shows, and what it should show
+    validations: { required: true }
+  - type: input
+    id: version
+    attributes:
+      label: Versions
+      placeholder: Laravel Map 0.1.0, Laravel 12, VS Code 1.100 or Node 24, Windows 11
+    validations: { required: true }

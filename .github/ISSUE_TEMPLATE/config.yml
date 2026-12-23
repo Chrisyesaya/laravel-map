@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: A weakness in security
+    url: https://github.com/Chrisyesaya/laravel-map/security/advisories/new
+    about: Please report it privately

@@ -86,6 +86,10 @@ export class LaravelMap implements vscode.CodeLensProvider, vscode.Disposable {
   panel: vscode.WebviewPanel | null = null;
   /** The last place that the map reported to show. */
   shown: Place | null = null;
+  /** The place that was asked for last. The page may not have shown it yet. */
+  private wanted: Place | null = null;
+  /** The page has started, and hears messages. */
+  private ready = false;
   /** The last problem while reading, for messages and tests. */
   error: string | null = null;
   private worker: Worker | null = null;
@@ -140,10 +144,10 @@ export class LaravelMap implements vscode.CodeLensProvider, vscode.Disposable {
     this.worker = null;
     this.error = null;
     this.result = result;
+    this.fill(result);
     await this.state("ready");
     this.log.appendLine(`${root}: ${many(result.apis.length, "API")}, ${many(result.tables.length, "table")}, ${Date.now() - begin} ms`);
     for (const p of result.problems) this.log.appendLine(`  ${p.file}:${p.line} ${p.text}`);
-    this.fill(result);
   }
 
   private fill(result: Result): void {
@@ -156,11 +160,12 @@ export class LaravelMap implements vscode.CodeLensProvider, vscode.Disposable {
     const { length } = result.problems;
     this.apiView.message = length ? `${many(length, "place")} could not be read. See Output, Laravel Map.` : result.apis.length ? undefined : "No API was found in the routes folder.";
     this.lensesChanged.fire();
-    if (this.panel) this.render(this.shown);
+    if (this.panel) this.render();
   }
 
-  saved(document: vscode.TextDocument): void {
-    if (!this.root || !document.fileName.endsWith(".php") || this.outside(document.fileName) || !vscode.workspace.getConfiguration("laravelMap").get("readOnSave")) return;
+  /** A file was saved here, or changed by another program, such as a switch to another branch. */
+  touched(path: string): void {
+    if (!this.root || !path.endsWith(".php") || this.outside(path) || /[\\/](vendor|storage|node_modules)[\\/]/.test(path.slice(this.root.length)) || !vscode.workspace.getConfiguration("laravelMap").get("readOnSave")) return;
     clearTimeout(this.timer);
     this.timer = setTimeout(() => void this.read(), 400);
   }
@@ -170,32 +175,39 @@ export class LaravelMap implements vscode.CodeLensProvider, vscode.Disposable {
   // -- the map --------------------------------------------------------------------
   open(place?: Place): void {
     if (!this.result) { void vscode.window.showInformationMessage(this.root ? "The project is still being read, or could not be read." : "No Laravel project is open."); return; }
+    if (place) this.wanted = place;
     if (this.panel) {
       this.panel.reveal(undefined, true);
-      if (place) void this.panel.webview.postMessage(place);
+      if (place && this.ready) void this.panel.webview.postMessage(place);
       return;
     }
     const beside = vscode.window.activeTextEditor ? vscode.ViewColumn.Beside : vscode.ViewColumn.Active;
     this.panel = vscode.window.createWebviewPanel("laravelMap", "Laravel Map", { viewColumn: beside, preserveFocus: true }, { enableScripts: true, retainContextWhenHidden: true, localResourceRoots: [] });
     this.panel.iconPath = vscode.Uri.joinPath(this.context.extensionUri, "media", "icon.png");
-    this.panel.onDidDispose(() => { this.panel = null; this.shown = null; });
+    this.panel.onDidDispose(() => { this.panel = null; this.shown = null; this.wanted = null; });
     this.panel.webview.onDidReceiveMessage((m) => void this.receive(m));
-    this.render(place ?? null);
+    this.render();
   }
 
-  private render(place: Place | null): void {
-    this.panel!.webview.html = page(this.result!, null, { nonce: randomBytes(16).toString("hex"), open: place });
+  private render(): void {
+    this.ready = false;
+    this.panel!.webview.html = page(this.result!, null, { nonce: randomBytes(16).toString("hex"), open: this.wanted });
   }
 
   async receive(message: { show?: Place; file?: string; line?: number }): Promise<void> {
     if (message.show) {
-      this.shown = message.show;
+      const first = !this.ready, asked = this.wanted;
+      this.ready = true;
+      if (first && asked && this.has(asked) && JSON.stringify(asked) !== JSON.stringify(message.show)) { void this.panel?.webview.postMessage(asked); return; } // asked for while the page was starting
+      this.shown = this.wanted = message.show;
       const id = "api" in message.show ? message.show.api : message.show.table, [view, tree] = "api" in message.show ? [this.apiView, this.apis] : [this.tableView, this.tables];
       if (this.panel) this.panel.title = id;
       const item = tree.item(id);
       if (item && view.visible) await view.reveal(item, { select: true, focus: false });
     } else if (typeof message.file === "string") await this.show(message.file, Number(message.line) || 1);
   }
+
+  private has(place: Place): boolean { return Boolean("api" in place ? this.apis.item(place.api) : this.tables.item(place.table)); }
 
   /** Opens the code next to the map, never on top of it. */
   async show(file: string, line: number): Promise<void> {
@@ -238,7 +250,7 @@ export class LaravelMap implements vscode.CodeLensProvider, vscode.Disposable {
     if (!this.result || !this.root) { this.open(); return; }
     const target = await vscode.window.showSaveDialog({ defaultUri: vscode.Uri.file(join(this.root, "..", `${this.result.project}-map.html`)), filters: { HTML: ["html"] }, title: "The page contains parts of your code" });
     if (!target) return;
-    await vscode.workspace.fs.writeFile(target, Buffer.from(page(this.result, this.root.replaceAll("\\", "/"))));
+    await vscode.workspace.fs.writeFile(target, Buffer.from(page(this.result, null)));
     const open = "Open in Browser";
     if (await vscode.window.showInformationMessage("The map was saved. It contains parts of your code, so share it with care.", open) === open) await vscode.env.openExternal(target);
   }
@@ -259,12 +271,14 @@ export class LaravelMap implements vscode.CodeLensProvider, vscode.Disposable {
 
 export function activate(context: vscode.ExtensionContext): LaravelMap {
   const map = new LaravelMap(context), command = (name: string, run: (...given: never[]) => unknown) => vscode.commands.registerCommand(`laravelMap.${name}`, run);
+  const watcher = vscode.workspace.createFileSystemWatcher("**/*.php");
   context.subscriptions.push(
     map,
     command("open", (place?: Place) => map.open(place)), command("find", () => map.find()), command("export", () => map.export()), command("choose", () => map.choose()),
     command("refresh", () => (map.root ? map.read() : map.start())),
     vscode.languages.registerCodeLensProvider({ scheme: "file", pattern: "**/*.php" }, map),
-    vscode.workspace.onDidSaveTextDocument((d) => map.saved(d)),
+    watcher, watcher.onDidChange((u) => map.touched(u.fsPath)), watcher.onDidCreate((u) => map.touched(u.fsPath)), watcher.onDidDelete((u) => map.touched(u.fsPath)),
+    vscode.workspace.onDidSaveTextDocument((d) => map.touched(d.fileName)),
     vscode.workspace.onDidChangeWorkspaceFolders(() => void map.start()),
     vscode.workspace.onDidChangeConfiguration((e) => { if (e.affectsConfiguration("laravelMap.codeLens")) map.refreshLenses(); }),
   );

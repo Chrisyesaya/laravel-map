@@ -1,6 +1,6 @@
 // Reads the PHP files of a Laravel project. Nothing in them is executed.
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { join, relative } from "node:path";
+import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { join, posix, relative, resolve } from "node:path";
 import phpParser from "php-parser";
 
 /** A node of the PHP syntax tree. The parser has no useful types, so its fields stay open. */
@@ -11,7 +11,7 @@ export interface File { path: string; namespace: string; uses: Map<string, strin
 export interface Klass { name: string; short: string; file: File; node: Node; parent: string | null; interfaces: string[]; traits: string[] }
 
 const parser = new phpParser.Engine({
-  parser: { extractDoc: false, php8: true, version: "8.4", suppressErrors: false },
+  parser: { extractDoc: false, php8: true, version: "8.5", suppressErrors: false },
   ast: { withPositions: true, withSource: true },
 } as object);
 
@@ -25,6 +25,8 @@ export class Project {
   root: string;
   files: File[] = [];
   classes = new Map<string, Klass>();
+  /** Functions outside classes, by their full name in lower case. */
+  functions = new Map<string, { file: File; node: Node }>();
   /** Files that could not be read, with the reason. They are reported, not ignored. */
   broken: { path: string; reason: string }[] = [];
 
@@ -33,32 +35,96 @@ export class Project {
     if (!existsSync(join(root, "routes")) || !existsSync(join(root, "composer.json"))) {
       throw new Error(`${root} is not a Laravel project: it needs composer.json and a routes folder.`);
     }
-    for (const folder of ["app", "routes", "database/migrations", "bootstrap", "src", "Modules", "modules"]) this.walk(join(root, folder));
+    for (const place of ["app", "routes", "database/migrations", "bootstrap", "src", "Modules", "modules", ...this.autoloaded()]) {
+      const path = join(root, place);
+      if (place.endsWith(".php")) { if (existsSync(path)) this.open(path, local(root, path)); } else this.walk(path);
+    }
   }
 
+  /** Folders and files that composer.json loads, such as "domain/" or "helpers.php". */
+  private autoloaded(): string[] {
+    let composer: { autoload?: Record<string, unknown> };
+    try { composer = JSON.parse(readFileSync(join(this.root, "composer.json"), "utf8")); } catch (error) {
+      this.broken.push({ path: "composer.json", reason: (error as Error).message });
+      return [];
+    }
+    const { "psr-4": spaces, classmap, files } = composer?.autoload ?? {};
+    return [Object.values(spaces ?? {}), classmap, files].flat(3).filter((p): p is string => typeof p === "string" && !relative(this.root, resolve(this.root, p)).startsWith("..") && !/^(database|tests|vendor)\b/.test(p));
+  }
+
+  /** The text that a piece of code stands for: a literal, a constant, a class name or these joined. Null when it is only known while running. */
+  literal(file: File, node: Node, vars: Map<string, Node> = new Map(), klass: string | null = null): string | null {
+    if (isString(node)) return node.value;
+    const deeper = (n: Node, k = klass) => this.literal(file, n, vars, k);
+    const all = (parts: Node[]) => { const texts = parts.map((p) => deeper(p)); return texts.includes(null) ? null : texts.join(""); };
+    switch (node?.kind) {
+      case "number": return String(node.value);
+      case "encapsed": return all(node.value);
+      case "encapsedpart": return deeper(node.expression);
+      case "bin": return node.type === "." ? all([node.left, node.right]) : null;
+      case "variable": { const held = vars.get(node.name); return held && held !== node ? deeper(held) : null; }
+      case "magic": return node.value === "__DIR__" ? posix.dirname(`/${file.path}`) : null;
+      case "staticlookup": {
+        const name = ["selfreference", "staticreference"].includes(node.what.kind) || ["self", "static"].includes(text(node.what)) ? klass : this.resolve(file, node.what);
+        if (!name) return null;
+        if (text(node.offset) === "class") return name;
+        for (const owner of this.ancestry(name)) for (const statement of owner.node.body) {
+          const found = statement.kind === "classconstant" && statement.constants.find((c: Node) => text(c.name) === text(node.offset));
+          if (found) return this.literal(owner.file, found.value, new Map(), owner.name);
+        }
+        return null;
+      }
+      case "call": {
+        const name = text(node.what), given = args(node);
+        if (name === "base_path") return given[0] ? all(given)?.replace(/^\/?/, "/") ?? null : "/";
+        if (name === "app_path") return given[0] ? all(given)?.replace(/^\/?/, "/app/") ?? null : "/app";
+        if (name === "dirname") return given[1] ? null : posix.dirname(deeper(given[0]) ?? "/");
+        const made = node.what.kind === "propertylookup" && text(node.what.offset) === "getTable" && node.what.what.kind === "new" ? node.what.what.what : null;
+        return made?.kind === "name" ? this.tableOf(this.resolve(file, made)) : null;
+      }
+      default: return null;
+    }
+  }
+
+  /** The table of a model: what it says itself, or else what Laravel makes of its name. */
+  tableOf(klass: string): string {
+    const node = this.property(klass, "table"), owner = this.classes.get(klass);
+    return (node && owner ? this.literal(owner.file, node, new Map(), klass) : null) ?? plural(snake(klass.split("\\").at(-1)!));
+  }
+
+  private folders = new Set<string>();
   private walk(folder: string): void {
     if (!existsSync(folder)) return;
+    const real = realpathSync(folder);
+    if (this.folders.has(real)) return; // a link that leads back would never end
+    this.folders.add(real);
     for (const name of readdirSync(folder).sort()) {
-      const path = join(folder, name), local = relative(this.root, path).replaceAll("\\", "/");
-      if (SKIP.has(name) || SKIP.has(local)) continue;
-      if (statSync(path).isDirectory()) this.walk(path);
-      else if (name.endsWith(".php") && !name.endsWith(".blade.php")) this.read(path, local);
+      const path = join(folder, name), place = local(this.root, path);
+      if (SKIP.has(name) || SKIP.has(place)) continue;
+      let found;
+      try { found = statSync(path); } catch { this.broken.push({ path: place, reason: "it is a link to nowhere, or may not be read" }); continue; }
+      if (found.isDirectory()) this.walk(path);
+      else if (name.endsWith(".php") && !name.endsWith(".blade.php")) this.open(path, place);
     }
   }
 
-  private read(path: string, local: string): void {
-    const source = readFileSync(path, "utf8");
-    let tree: Node;
-    try { tree = parser.parseCode(source, local); } catch (error) {
-      this.broken.push({ path: local, reason: (error as Error).message });
+  private seen = new Set<string>();
+  private open(path: string, place: string): void {
+    if (this.seen.has(place)) return; // a folder can be named twice, for example "app" and "app/Domain"
+    this.seen.add(place);
+    let source: string, tree: Node;
+    try { source = readFileSync(path, "utf8"); tree = parser.parseCode(source, place); } catch (error) {
+      this.broken.push({ path: place, reason: (error as { code?: string }).code ?? (error as Error).message }); // messages of the system have the whole path
       return;
     }
-    const file: File = { path: local, namespace: "", uses: new Map(), tree, source };
+    const file: File = { path: place, namespace: "", uses: new Map(), tree, source };
     this.files.push(file);
     const scan = (nodes: Node[]) => {
       for (const node of nodes) {
         if (node.kind === "namespace") { file.namespace = node.name; scan(node.children); }
-        if (node.kind === "usegroup" && node.type === null) {
+        if (node.kind === "function") this.functions.set(`${file.namespace ? `${file.namespace}\\` : ""}${text(node.name)}`.toLowerCase(), { file, node });
+        if (node.kind === "if" && node.body?.children) scan(node.body.children); // if (! function_exists(...))
+        if (node.kind === "usegroup" && (node.type === null || node.type === "function")) {
           for (const item of node.items) {
             const full = (node.name ? `${node.name}\\` : "") + item.name;
             file.uses.set(text(item.alias) || full.split("\\").at(-1)!, full.replace(/^\\/, ""));
@@ -99,21 +165,38 @@ export class Project {
     return line.some((k) => k.short === short || k.parent?.split("\\").at(-1) === short);
   }
 
+  /** The traits of a class, also those that its traits use. */
+  traits(klass: Klass, seen = new Set<Klass>()): Klass[] {
+    for (const name of klass.traits) {
+      const trait = this.classes.get(name);
+      if (trait && !seen.has(trait)) { seen.add(trait); this.traits(trait, seen); }
+    }
+    return [...seen];
+  }
+
+  private methods = new Map<string, { owner: Klass; node: Node } | null>();
   /** The method that runs, looked up in the class, its traits and its parents. */
   method(name: string, method: string): { owner: Klass; node: Node } | null {
-    const wanted = method.toLowerCase();
-    for (const klass of this.ancestry(name)) {
-      for (const owner of [klass, ...klass.traits.map((t) => this.classes.get(t)).filter((t) => t !== undefined)]) {
-        const node = owner.node.body.find((n: Node) => n.kind === "method" && text(n.name).toLowerCase() === wanted);
-        if (node?.body) return { owner, node };
+    const wanted = method.toLowerCase(), key = `${name}::${wanted}`;
+    const known = this.methods.get(key);
+    if (known !== undefined) return known;
+    let found: { owner: Klass; node: Node } | null = null;
+    search: for (const klass of this.ancestry(name)) {
+      // use A { first as second; }
+      const other = klass.node.body.filter((n: Node) => n.kind === "traituse").flatMap((n: Node) => n.adaptations ?? []).find((a: Node) => a.kind === "traitalias" && text(a.as).toLowerCase() === wanted);
+      for (const owner of [klass, ...this.traits(klass)]) {
+        const asked = other && owner !== klass ? text(other.method).toLowerCase() : wanted;
+        const node = owner.node.body.find((n: Node) => n.kind === "method" && text(n.name).toLowerCase() === asked);
+        if (node?.body) { found = { owner, node }; break search; }
       }
     }
-    return null;
+    this.methods.set(key, found);
+    return found;
   }
 
   /** The value of a property with a default, such as $table or $fillable. */
   property(name: string, property: string): Node | null {
-    for (const klass of this.ancestry(name)) {
+    for (const klass of this.ancestry(name).flatMap((k) => [k, ...this.traits(k)])) {
       for (const statement of klass.node.body) {
         if (statement.kind !== "propertystatement") continue;
         const found = statement.properties.find((p: Node) => text(p.name) === property);
@@ -123,6 +206,9 @@ export class Project {
     return null;
   }
 }
+
+/** A path inside the project, written with "/". */
+const local = (root: string, path: string): string => relative(root, path).replaceAll("\\", "/");
 
 /** Every node below this one, itself included. */
 export function* walk(node: Node): Generator<Node> {

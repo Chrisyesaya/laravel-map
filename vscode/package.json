@@ -48,7 +48,7 @@
       "title": "Laravel Map",
       "properties": {
         "laravelMap.codeLens": { "type": "boolean", "default": true, "description": "Show above each controller method which API it answers." },
-        "laravelMap.readOnSave": { "type": "boolean", "default": true, "description": "Read the project again after a PHP file is saved." }
+        "laravelMap.readOnSave": { "type": "boolean", "default": true, "description": "Read the project again after a PHP file has changed." }
       }
     }
   }
