@@ -16,10 +16,19 @@ Open `map.html` in a browser. Node 22.18 or newer is needed, PHP is not.
 code, and above each controller method the API that it answers. What it does is described in
 [vscode/README.md](vscode/README.md).
 
+Download `laravel-map.vsix` from the [latest release](https://github.com/Chrisyesaya/laravel-map/releases/latest).
+Then choose **Extensions: Install from VSIX...** in the command palette of VS Code, or run:
+
 ```bash
-npm run package                                  # makes laravel-map.vsix
-code --install-extension laravel-map.vsix        # installs or updates it
-npm run test:extension                           # tests it in a VS Code with empty settings
+code --install-extension laravel-map.vsix
+```
+
+To make the file yourself:
+
+```bash
+npm install
+npm run package             # makes laravel-map.vsix
+npm run test:extension      # tests it in a VS Code with empty settings
 ```
 
 ## Privacy
