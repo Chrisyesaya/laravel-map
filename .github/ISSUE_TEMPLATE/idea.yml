@@ -1,0 +1,13 @@
+name: An idea
+description: Something that the map could show or understand
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What do you want to find out about a project?
+    validations: { required: true }
+  - type: textarea
+    id: idea
+    attributes:
+      label: How could it look?
