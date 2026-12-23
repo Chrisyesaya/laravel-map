@@ -11,6 +11,7 @@
     "map": "node src/cli.ts",
     "test": "node --test test/*.test.ts",
     "types": "tsc",
+    "bench": "node bench/run.ts",
     "extension": "node vscode/build.mjs",
     "test:extension": "node vscode/build.mjs && node vscode/test/start.mjs",
     "package": "node vscode/build.mjs && cd vscode && vsce package --no-dependencies --skip-license --allow-missing-repository --out ../laravel-map.vsix"
