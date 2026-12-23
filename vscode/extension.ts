@@ -239,7 +239,7 @@ export class LaravelMap implements vscode.CodeLensProvider, vscode.Disposable {
     if (!this.result || !this.root) { this.open(); return; }
     const target = await vscode.window.showSaveDialog({ defaultUri: vscode.Uri.file(join(this.root, "..", `${this.result.project}-map.html`)), filters: { HTML: ["html"] }, title: "The page contains parts of your code" });
     if (!target) return;
-    await vscode.workspace.fs.writeFile(target, Buffer.from(page(this.result, this.root.replaceAll("\\", "/"))));
+    await vscode.workspace.fs.writeFile(target, Buffer.from(page(this.result, null)));
     const open = "Open in Browser";
     if (await vscode.window.showInformationMessage("The map was saved. It contains parts of your code, so share it with care.", open) === open) await vscode.env.openExternal(target);
   }

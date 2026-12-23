@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { homedir, tmpdir } from "node:os";
+import { basename, join } from "node:path";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import type { Result } from "../src/analyze.ts";
+import { mask } from "../src/flow.ts";
 
 const shop = fileURLToPath(new URL("shop", import.meta.url)), cli = fileURLToPath(new URL("../src/cli.ts", import.meta.url)), temp = mkdtempSync(join(tmpdir(), "laravel map "));
 after(() => rmSync(temp, { recursive: true, force: true }));
@@ -37,6 +38,31 @@ test("says what is wrong, without a stack trace", () => {
     assert.doesNotMatch(found.stderr, /\n\s+at /);
   }
   assert.equal(run("--help").status, 0);
+});
+
+test("the page does not say where the project is, unless it is asked to", () => {
+  const user = basename(homedir());
+  for (const [extra, says] of [[[], false], [["--links"], true]] as const) {
+    run(shop, "--out", "where.html", ...extra);
+    const html = readFileSync(join(temp, "where.html"), "utf8");
+    assert.equal(data(html).root !== null, says);
+    assert.equal(html.includes(shop.replaceAll("\\", "/")), says);
+    if (!says && user.length > 4) assert.ok(!html.includes(user));
+  }
+});
+
+test("keys and passwords in the code are left out", () => {
+  // Made up, and put together here so that no scanner takes them for real ones.
+  const key = ["sk", "live", "abcdefgh12345678"].join("_"), hash = "a1b2".repeat(10);
+  for (const [code, expected] of [[`$key === '${key}'`, "$key === '•••'"], ["$request->password == 'hunter22'", "$request->password == '•••'"], ["GET https://me:pw@host.test/x?token=abc&a=1", "GET https://•••@host.test/x?token=•••&a=1"],
+    ["SELECT id FROM users WHERE api_token = 'abcdef'", "SELECT id FROM users WHERE api_token = '•••'"], [`if ($x === "${hash}")`, 'if ($x === "•••")'], ["$role === 'administrator_of_everything'", "$role === 'administrator_of_everything'"], ["$status === 'paid'", "$status === 'paid'"]]) assert.equal(mask(code), expected);
+});
+
+test("nothing in the tool can reach a network or run a program", () => {
+  for (const folder of ["../src", "../vscode", "../page"]) for (const name of readdirSync(new URL(folder, import.meta.url)).filter((n) => /\.(ts|js)$/.test(n))) {
+    const code = readFileSync(new URL(`${folder}/${name}`, import.meta.url), "utf8");
+    assert.doesNotMatch(code, /["'](node:)?(https?|http2|net|tls|dgram|dns|child_process|cluster|vm|inspector)["']|(?<!\.)\bfetch\(|XMLHttpRequest|WebSocket|(?<![.\w]|private )eval\(|new Function/, `${folder}/${name}`);
+  }
 });
 
 test("changes nothing in the project", () => {

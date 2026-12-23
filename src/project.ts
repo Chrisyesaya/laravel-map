@@ -102,7 +102,7 @@ export class Project {
       const path = join(folder, name), place = local(this.root, path);
       if (SKIP.has(name) || SKIP.has(place)) continue;
       let found;
-      try { found = statSync(path); } catch (error) { this.broken.push({ path: place, reason: (error as Error).message }); continue; } // a link to nowhere
+      try { found = statSync(path); } catch { this.broken.push({ path: place, reason: "it is a link to nowhere, or may not be read" }); continue; }
       if (found.isDirectory()) this.walk(path);
       else if (name.endsWith(".php") && !name.endsWith(".blade.php")) this.open(path, place);
     }
@@ -114,7 +114,7 @@ export class Project {
     this.seen.add(place);
     let source: string, tree: Node;
     try { source = readFileSync(path, "utf8"); tree = parser.parseCode(source, place); } catch (error) {
-      this.broken.push({ path: place, reason: (error as Error).message });
+      this.broken.push({ path: place, reason: (error as { code?: string }).code ?? (error as Error).message }); // messages of the system have the whole path
       return;
     }
     const file: File = { path: place, namespace: "", uses: new Map(), tree, source };

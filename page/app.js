@@ -78,7 +78,7 @@ const GROUP = { read: "is-read", create: "is-write", update: "is-write", delete:
 function place(step) {
   const file = step.file.split("/").at(-1);
   if (editor) return h("button", { class: "place", type: "button", title: `Open ${step.file}, line ${step.line}`, onclick: () => editor.postMessage({ file: step.file, line: step.line }) }, `${file}:${step.line}`);
-  return h("a", { class: "place", href: DATA.root ? `vscode://file/${encodeURI(`${DATA.root}/${step.file}`)}:${step.line}` : null, title: `Open ${step.file}, line ${step.line}, in VS Code` }, `${file}:${step.line}`);
+  return h("a", { class: "place", href: DATA.root ? `vscode://file/${encodeURI(`${DATA.root}/${step.file}`)}:${step.line}` : null, title: DATA.root ? `Open ${step.file}, line ${step.line}, in VS Code` : `${step.file}, line ${step.line}` }, `${file}:${step.line}`);
 }
 function columns(step) {
   const list = (names, kind) => names?.length > 0 && h("span", { class: `cols ${kind}` }, h("b", null, kind === "write" ? "changes" : "uses"), ` ${names.join(", ")}`);

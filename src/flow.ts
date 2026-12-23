@@ -276,7 +276,8 @@ export class Tracer {
 
   // -- noting ----------------------------------------------------------------
   private step(step: Omit<Step, "file" | "line">, file: File, line: number): Step {
-    const full = { ...step, file: file.path, line };
+    const full: Step = { ...step, text: mask(step.text), file: file.path, line };
+    if (full.sql) full.sql = mask(full.sql);
     this.steps.push(full);
     return full;
   }
@@ -2032,6 +2033,16 @@ function merged(values: Value[]): Value {
 const a = (thing: string): string => `${/^[aeio]/.test(thing) ? "an" : "a"} ${thing}`;
 const short = (name: string): string => name.split("\\").at(-1)!;
 const camel = (name: string): string => { const s = studly(name); return s.charAt(0).toLowerCase() + s.slice(1); };
+
+/** Steps show parts of the code, and code sometimes has a key or a password in it. Those are left out, because a map
+ * is made to be shown to others. */
+export function mask(code: string): string {
+  return code
+    .replace(/\b([a-z][a-z0-9+.-]*:\/\/)[^\s/'"@]+@/gi, "$1•••@") // https://user:password@host
+    .replace(/([?&](?:api_?key|key|token|secret|password|signature|access_token)=)[^&\s'"]+/gi, "$1•••")
+    .replace(/((?:password|passwd|secret|token|api_?key|credential|signature)\w*['"\])]*\s*(?:=>|[=!]==?|=|,|<>|LIKE)\s*)(['"])[^'"]{4,}\2/gi, "$1$2•••$2")
+    .replace(/(['"])((?:sk|pk|rk|ghp|gho|ghs|glpat|xox[abp]|AKIA|AIza|eyJ|SG\.|base64:)[\w.+/=-]{8,}|(?=[^'"]*\d)(?=[^'"]*[a-z])[A-Za-z0-9+/=_-]{32,})\1/g, "$1•••$1");
+}
 
 /** The code as it is written, on one line and not too long. */
 function source(node: Node): string {
