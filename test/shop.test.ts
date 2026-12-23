@@ -110,3 +110,8 @@ test("middleware of the project is followed, apart from what the API does", () =
 test("every step leads to a line of the project", () => {
   for (const one of result.apis) for (const step of flat(one.steps)) assert.ok(step.line > 0 && step.file.endsWith(".php"), `${one.id}: ${step.text}`);
 });
+
+test("remembering what a helper did changes nothing in the result", () => {
+  const root = new URL("./shop", import.meta.url);
+  assert.deepEqual(analyze(fileURLToPath(root), "shop"), analyze(fileURLToPath(root), "shop", false));
+});

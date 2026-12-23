@@ -25,7 +25,7 @@ class LegacyController extends Controller
     public function update(Request $request, int $id)
     {
         $changes = ['changed_at' => now()];
-        foreach ($request->only(['a', 'b']) as $field => $value) {
+        foreach ($request->all() as $field => $value) {
             $changes[$field] = $value;
         }
         $this->db()->table(self::UNITS)->where('id', $id)->update($changes);
