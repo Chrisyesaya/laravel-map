@@ -54,6 +54,8 @@ type Value =
   | { is: "resource"; klass: string; inner: Value }
   | { is: "other"; /** Known to be null, which is not the same as unknown. */ nothing?: boolean };
 
+/** What a pipeline gives to each of its parts, to hand on what it got. */
+const NEXT: Value = { is: "class", klass: "" };
 /** The names that a query of a model gives to its results, kept with the relations that it loaded. */
 const NAMED = new WeakMap<Loaded, Map<string, Ref[]>>();
 const OTHER: Value = { is: "other" }, NOTHING: Value = { is: "other", nothing: true };
@@ -690,6 +692,7 @@ export class Tracer {
         return either([a, b]);
       }
       case "bin": {
+        if (node.type === "|>") return this.invoke(this.callable(node.right, scope) ?? this.eval(node.right, scope), [this.eval(node.left, scope)], scope, node);
         const a = this.eval(node.left, scope), b = this.eval(node.right, scope);
         if (node.type === "??" || node.type === "?:") return either([a, b]);
         if (node.type === ".") return texts(a, true).length || texts(b, true).length ? written([a, b]) : merged([a, b]);
@@ -886,6 +889,7 @@ export class Tracer {
   /** Runs what callable() found, or a variable that holds something of the kind. */
   private invoke(value: Value, given: Value[], scope: Scope, node: Node): Value {
     return this.each(value, (one) => {
+      if (one === NEXT) return given[0] ?? OTHER;
       if (one.is === "function") return this.call1(one, given);
       if (one.is === "method") return this.follow(one.found, one.self, given, scope, node);
       const found = one.is === "object" ? this.project.method(one.klass, "__invoke") : null;
@@ -933,7 +937,7 @@ export class Tracer {
     if (name === "tap") { const value = this.eval(given[0], scope); if (given[1]) this.closure(given[1], scope, [value]); return value; }
     if (["with", "optional", "value", "iterator_to_array", "array_values", "array_filter", "array_unique", "array_reverse"].includes(name) && given.length === 1) { const f = this.callable(given[0], scope); return f ? this.invoke(f, [], scope, node) : this.eval(given[0], scope); }
     if (name === "collect") return this.eval(given[0], scope);
-    if (name === "auth" && !given.length) return { is: "class", klass: "Auth" };
+    if (name === "auth") return { is: "class", klass: "Auth" };
     if (name === "array_merge" || name === "compact") {
       if (name === "compact") return { is: "array", keys: given.flatMap(strings), items: new Map() };
       const lists = given.map((a) => this.eval(a, scope));
@@ -977,6 +981,7 @@ export class Tracer {
       const own = this.project.method(klass, name);
       if (own?.node.isStatic || (own && scope.self?.is === "model" && scope.self.model === model)) return this.inline(own, own.node.isStatic ? { is: "class", klass } : scope.self, given, scope, node);
       if (name === "observe") return OTHER;
+      if (/^(withoutEvents|unguarded|withoutTouching|withoutTimestamps|withoutBroadcasting)$/.test(name)) return this.closure(given[0], scope, []);
       return this.query(this.begin(model), name, node, scope);
     }
     if (this.project.classes.has(klass)) {
@@ -1004,9 +1009,13 @@ export class Tracer {
     if (last === "DB") return this.db(name, given, node, scope);
     if (last === "Http") return this.http({ is: "class", klass: "Http" }, name, given, scope, node);
     if (last === "Auth" && name === "user") return this.user();
+    if (last === "Auth" && name === "guard") return { is: "class", klass };
+    if (last === "Pipeline") return this.pipeline({ is: "object", klass, props: new Map() }, name, given, scope, node);
+    if (last === "Mail" && /^(to|cc|bcc|mailer|locale)$/.test(name)) { given.forEach((a) => this.eval(a, scope)); return { is: "class", klass }; }
     if (last === "Mail" || last === "Notification") return this.mail(node, scope, given);
     if (last === "Event" && name === "dispatch") { this.event(given[0], scope, node); return OTHER; }
     if ((last === "Bus" || last === "Queue") && ["dispatch", "push", "dispatchSync"].includes(name)) { this.job(this.eval(given[0], scope), scope, node); return OTHER; }
+    if (last === "Bus" && ["chain", "batch"].includes(name)) { const jobs = this.eval(given[0], scope); for (const one of jobs.is === "array" ? jobs.list ?? [] : [jobs]) this.job(one, scope, node); return OTHER; }
     if (last === "Gate" && ["authorize", "allows", "denies", "check"].includes(name)) { this.authorize(given, scope, node); return OTHER; }
     if (last === "Cache" && /^(remember|rememberForever|flexible)$/.test(name)) {
       let value: Value = OTHER;
@@ -1087,6 +1096,20 @@ export class Tracer {
     if (owner.is === "connection") return this.db(name, given, node, scope, owner.name);
     if (owner.is === "class" && short(owner.klass) === "Http") return this.http(owner, name, given, scope, node);
     if (owner.is === "class" && short(owner.klass) === "Auth" && name === "user") return this.user();
+    if (owner.is === "class" && short(owner.klass) === "Auth" && name === "guard") return owner;
+    if (owner.is === "class" && short(owner.klass) === "Mail") {
+      if (/^(send|sendNow|queue|later)$/.test(name)) return this.mail(node, scope, given);
+      given.forEach((a) => this.eval(a, scope));
+      return owner;
+    }
+    if (owner.is === "object" && short(owner.klass) === "Pipeline") return this.pipeline(owner, name, given, scope, node);
+    if (name === "toResource" && given[0]) return either(this.classesOf(this.eval(given[0], scope)).map((klass) => this.resource(klass, this.element(owner).is === "other" ? owner : this.element(owner), scope, node)));
+    if (owner.is === "array" && ["only", "except", "merge"].includes(name)) {
+      const other = this.eval(given[0], scope), names = given.flatMap((a) => this.words(a, scope));
+      if (name === "merge") return other.is === "array" ? both(owner, other) : { ...owner, open: true };
+      if (name === "only") return { is: "array", keys: names, items: new Map([...owner.items].filter(([k]) => names.includes(k))) };
+      return { ...owner, keys: owner.keys?.filter((k) => !names.includes(k)) ?? null, items: new Map([...owner.items].filter(([k]) => !names.includes(k))) };
+    }
     if (owner.is === "request") {
       const own = owner.klass ? this.project.method(owner.klass, name) : null;
       if (own) return this.inline(own, owner, node.arguments, scope, node);
@@ -1140,10 +1163,33 @@ export class Tracer {
     for (const a of given) if (this.callable(a, scope)) this.closure(a, scope, []); else this.eval(a, scope);
     // save() or update() on something unknown may well change a table. Say so rather than stay silent.
     const root = node.what.what;
+    if (name === "chain" || name === "withChain") { const jobs = this.eval(given[0], scope); if (jobs.is === "array") for (const one of jobs.list ?? []) this.job(one, scope, node); }
     if (this.steps.length === before && WRITES.has(name) && !["push", "create", "insert"].includes(name) && root.kind === "variable") {
       this.unsure(`$${root.name}->${name}() may change a table, but it is not clear what $${root.name} is`, scope, node);
     }
     return OTHER;
+  }
+
+  /** app(Pipeline::class)->send($query)->through([A::class])->thenReturn() */
+  private pipeline(self: Value & { is: "object" }, name: string, given: Node[], scope: Scope, node: Node): Value {
+    const values = given.map((a) => this.callable(a, scope) ?? this.eval(a, scope));
+    if (name === "send") self.props.set("passable", values[0] ?? OTHER);
+    else if (name === "via") self.props.set("via", values[0] ?? OTHER);
+    else if (name === "through" || name === "pipe") {
+      const before = self.props.get("pipes"), next = values[0]?.is === "array" ? values[0].list ?? [] : values;
+      self.props.set("pipes", { is: "array", keys: null, items: new Map(), list: [...(before?.is === "array" ? before.list ?? [] : []), ...next], open: values[0]?.is === "other" });
+    } else if (name === "then" || name === "thenReturn") {
+      const pipes = self.props.get("pipes"), [via] = texts(self.props.get("via") ?? NOTHING);
+      let passed = self.props.get("passable") ?? OTHER;
+      if (pipes?.is === "array" && pipes.open) this.unsure("The parts of the pipeline are chosen while running", scope, node);
+      for (const pipe of pipes?.is === "array" ? pipes.list ?? [] : []) {
+        const made = pipe.is === "class" || pipe.is === "text" ? this.resolved(pipe) : pipe, found = made.is === "object" ? this.project.method(made.klass, via ?? "handle") : null;
+        const result = found ? this.follow(found, made, [passed, NEXT], scope, node) : this.invoke(made, [passed, NEXT], scope, node);
+        if (result.is !== "other") passed = result;
+      }
+      return name === "then" ? this.invoke(values[0] ?? NOTHING, [passed], scope, node) : passed;
+    }
+    return self;
   }
 
   private declares(klass: Klass, method: string): boolean {
@@ -1187,7 +1233,11 @@ export class Tracer {
         return owner;
       }
       case "update": case "updateQuietly": case "updateOrFail": {
-        this.write("update", model, `Change the ${named}`, [model.key], [...pending, ...(keys(values[0]) ?? [])], keys(values[0]) === null || (values[0]?.is === "array" && Boolean(values[0].open)), scope, node);
+        const raw = this.begin(model);
+        raw.reads.clear();
+        this.rawInside(given, scope, node, raw);
+        this.settle(raw);
+        this.write("update", model, `Change the ${named}`, [model.key, ...raw.reads], [...pending, ...(keys(values[0]) ?? [])], keys(values[0]) === null || (values[0]?.is === "array" && Boolean(values[0].open)), scope, node);
         if (name !== "updateQuietly") this.observe(owner, "update", scope, node);
         return owner;
       }
@@ -1591,6 +1641,7 @@ export class Tracer {
 
   private finishWrite(query: Query, name: string, given: Node[], node: Node, scope: Scope): Value {
     const values = given.map((a) => this.eval(a, scope)), { model, table } = query;
+    this.rawInside(given, scope, node, query); // ["views" => DB::raw("views + 1")]
     this.settle(query);
     if (query.relation?.kind === "belongsTo") this.use(query.pivotOf!.table, "read", query.relation.keys);
     if (!table) { this.unsure(`${name}() on a table whose name is chosen while running`, scope, node); return OTHER; }

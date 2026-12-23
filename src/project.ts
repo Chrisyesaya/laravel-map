@@ -1,5 +1,5 @@
 // Reads the PHP files of a Laravel project. Nothing in them is executed.
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { join, posix, relative, resolve } from "node:path";
 import phpParser from "php-parser";
 
@@ -11,7 +11,7 @@ export interface File { path: string; namespace: string; uses: Map<string, strin
 export interface Klass { name: string; short: string; file: File; node: Node; parent: string | null; interfaces: string[]; traits: string[] }
 
 const parser = new phpParser.Engine({
-  parser: { extractDoc: false, php8: true, version: "8.4", suppressErrors: false },
+  parser: { extractDoc: false, php8: true, version: "8.5", suppressErrors: false },
   ast: { withPositions: true, withSource: true },
 } as object);
 
@@ -92,8 +92,12 @@ export class Project {
     return (node && owner ? this.literal(owner.file, node, new Map(), klass) : null) ?? plural(snake(klass.split("\\").at(-1)!));
   }
 
+  private folders = new Set<string>();
   private walk(folder: string): void {
     if (!existsSync(folder)) return;
+    const real = realpathSync(folder);
+    if (this.folders.has(real)) return; // a link that leads back would never end
+    this.folders.add(real);
     for (const name of readdirSync(folder).sort()) {
       const path = join(folder, name), place = local(this.root, path);
       if (SKIP.has(name) || SKIP.has(place)) continue;

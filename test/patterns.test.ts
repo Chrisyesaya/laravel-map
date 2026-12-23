@@ -1,6 +1,10 @@
 // How code is written in real projects. Each expectation was derived by reading the PHP, not the output.
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { analyze } from "../src/analyze.ts";
 import { api, show } from "./build.ts";
 
 const cases: [name: string, body: string, expected: string, files?: Record<string, string>, members?: string][] = [
@@ -91,7 +95,43 @@ const cases: [name: string, body: string, expected: string, files?: Record<strin
   ["an assignment inside a condition", "if ($p = Post::find(1)) { $p->delete(); } return 1;", "posts r:id d"],
   ["a transaction on another connection", "DB::connection('b')->transaction(function () { DB::table('logs')->insert(['message' => 1]); }); return 1;", "logs w:message"],
   ["a transaction begun by hand", "DB::beginTransaction(); Post::where('id', 1)->update(['title' => 1]); DB::commit(); return 1;", "posts r:id w:title"],
+  // -- helpers of Laravel
+  ["functions given to retry, rescue, once and defer", "retry(3, fn () => Post::count()); rescue(function () { Comment::count(); }, fn () => Tag::count()); once(fn () => Log::count()); defer(fn () => Image::where('id', 1)->delete()); return 1;", "comments | images r:id d | logs | posts | tags"],
+  ["Cache::lock, DB::afterCommit and withoutEvents", "\\Illuminate\\Support\\Facades\\Cache::lock('x')->block(5, fn () => Post::count()); DB::afterCommit(fn () => Comment::count()); return Tag::withoutEvents(fn () => Tag::create(['name' => 1]));", "comments | posts | tags w:name"],
+  ["a chain and a batch of jobs", "\\Illuminate\\Support\\Facades\\Bus::chain([new J1, new J2(Post::find(1))])->dispatch(); \\Illuminate\\Support\\Facades\\Bus::batch([new J3])->then(fn () => Tag::count())->dispatch(); return 1;", "comments | logs w:message | posts r:id w:status | tags",
+    { "app/Http/Controllers/J1.php": "class J1 { public function handle() { Comment::count(); } }", "app/Http/Controllers/J2.php": "class J2 { public function __construct(public Post $post) {} public function handle() { $this->post->update(['status' => 1]); } }", "app/Http/Controllers/J3.php": "class J3 { public function handle() { Log::create(['message' => 1]); } }" }],
+  ["the user, in every spelling", "auth()->user()->update(['name' => 1]); auth('api')->user()->posts()->count(); \\Auth::guard('x')->user()->country; return $request->user('api')->email;", "countries r:id | posts r:user_id | users r:country_id,email,id w:name", { "app/Models/User.php": "use Illuminate\\Database\\Eloquent\\Model; class User extends Model { protected $guarded = []; public function posts() { return $this->hasMany(Post::class); } public function country() { return $this->belongsTo(Country::class); } }" }],
+  ["parts of validated input", "$request->validate(['title' => 'required', 'body' => 'nullable']); Post::create($request->safe()->only(['title'])); return Comment::create($request->safe()->merge(['body' => 1])->all());", "comments w:body | posts w:title | ?"],
+  ["a list that is kept in a static variable", "return $this->all()->first()->title;", "posts r:title", {}, "private function all() { static $list; return $list ??= Post::get(); }"],
+  ["collections: map, filter, groupBy and pluck", "return collect(DB::table('posts')->select('title', 'views')->get())->filter(fn ($p) => $p->views > 1)->groupBy('title')->map(fn ($g) => $g->first()->title);", "posts r:title,views"],
+  ["chunks", "Post::where('status', 1)->chunkById(100, function ($posts) { foreach ($posts as $p) { $p->comments()->update(['body' => 1]); } }); return 1;", "comments r:post_id w:body | posts r:status"],
+  ["a message with a query in its view data", "\\Illuminate\\Support\\Facades\\Mail::to($request->user())->send(new Welcome(Post::find(1))); return 1;", "comments r:post_id | posts r:id", { "app/Http/Controllers/Welcome.php": "class Welcome extends \\Illuminate\\Mail\\Mailable { public function __construct(public Post $post) {} public function content() { return ['c' => $this->post->comments]; } }" }],
+  ["a pipeline", "return app(\\Illuminate\\Pipeline\\Pipeline::class)->send(Post::query())->through([OnlyLive::class])->thenReturn()->count();", "posts r:status", { "app/Http/Controllers/OnlyLive.php": "class OnlyLive { public function handle($query, $next) { return $next($query->where('status', 1)); } }" }],
+  ["the pipe operator", "return 'posts' |> $this->count(...);", "posts", {}, "private function count($t) { return DB::table($t)->count(); }"],
+  ["a raw value in an update", "DB::table('posts')->where('id', 1)->update(['views' => DB::raw('views + 1'), 'title' => DB::raw('UPPER(body)')]); return 1;", "posts r:body,id,views w:title,views"],
+  ["a property that is a query", "$this->q = Post::query(); $this->narrow(); return $this->q->count();", "posts r:status", {}, "private $q; private function narrow() { $this->q->where('status', 1); }"],
+  ["a query that is handed to a class", "return (new Filter(Post::query()))->apply();", "posts r:views", { "app/Http/Controllers/Filter.php": "class Filter { public function __construct(protected \\Illuminate\\Database\\Eloquent\\Builder $b) {} public function apply() { foreach (['views'] as $f) { $this->$f(); } return $this->b->count(); } private function views() { $this->b->where('views', 1); } }" }],
+  ["findMany, destroy, soft and whereKey", "Post::findMany([1, 2]); Post::destroy([1]); Comment::whereKey(1)->delete(); return Post::whereIn('user_id', User::pluck('id'))->exists();", "comments r:id d | posts r:id,user_id d | users r:id"],
 ];
+
+test("resources: single, a list, and a page", () => {
+  const files = { "app/Http/Resources/PostResource.php": "class PostResource extends \\Illuminate\\Http\\Resources\\Json\\JsonResource { public function toArray($r) { return ['t' => $this->title, 'by' => $this->user->name]; } }" };
+  for (const body of ["return new PostResource(Post::find(1));", "return PostResource::collection(Post::paginate());", "return PostResource::make(Post::first())->additional(['x' => 1]);", "return Post::first()->toResource(PostResource::class);"]) {
+    const found = api(`${body}`.replaceAll("PostResource", "\\App\\Http\\Resources\\PostResource"), files), sent = Object.fromEntries(found.tables.map((t) => [t.name, t.sent.join()]));
+    assert.deepEqual(sent, { posts: "title", users: "name" }, body);
+  }
+});
+
+test("a link that leads back to its own folder does not hang", () => {
+  const root = mkdtempSync(join(tmpdir(), "laravel-map-"));
+  try {
+    for (const folder of ["app", "routes"]) mkdirSync(join(root, folder));
+    writeFileSync(join(root, "composer.json"), "{}");
+    writeFileSync(join(root, "routes", "api.php"), "<?php Route::get('/a', fn () => 1);");
+    symlinkSync(root, join(root, "app", "again"), "junction");
+    assert.equal(analyze(root, "x").apis.length, 1);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
 
 for (const [name, body, expected, files, members] of cases) {
   test(name, () => {
