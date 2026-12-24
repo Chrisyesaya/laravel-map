@@ -33,6 +33,8 @@ function run(): number {
     console.log(`${result.apis.length} APIs, ${result.tables.length} tables. ${unsure} APIs have a part that is not certain. ${result.problems.length} problems while reading.`);
     for (const p of result.problems.slice(0, 10)) console.log(`  ${p.file}:${p.line} ${p.text}`);
     if (result.problems.length > 10) console.log(`  and ${result.problems.length - 10} more, listed in the page`);
+    const left = result.unreached.length;
+    if (left) console.log(`${left} ${left === 1 ? "method uses" : "methods use"} tables, but no API leads there. The page lists them.`);
     console.log(`Open ${resolve(values.out)}`);
     return 0;
   } catch (error) {

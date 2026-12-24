@@ -1,5 +1,28 @@
 # Changelog
 
+## Unreleased
+
+No tool can know everything about a program without running it. This version is about never being wrong in silence:
+what is not known is said, and code that uses tables but is on no map is listed.
+
+### Added
+
+- A list of the code that uses tables, but that no API leads to: commands, scheduled work, dead code, and calls that
+  could not be followed. It is in the page, in the output of VS Code and in `--json` as `unreached`.
+- *Not certain* now also stands where a value is not known and something is called on it that may use a table, where a
+  method has no code in the project, and where code of the project is handed to a package.
+- Followed: gates and policies asked through `can`, `Event::listen`, subscribers, facades and macros of the project,
+  `__call`, `__get` and other methods that PHP calls by itself, casts, mutators, `$with`, `$appends`, `$touches`, custom
+  query builders, `Route::bind`, validation rules that are functions or classes, hooks of form requests, `failed()` of
+  jobs, `terminate()` of middleware, classes without a name, and conditions that a relation has of its own.
+
+### Fixed
+
+- Columns whose name is put together, such as `$row->{"price_{$size}"}` or `$row->$field` in a loop over a list: only the
+  first one was listed, or none.
+- Conditions of `match (true)` were not read.
+- Rules in a variable, and more conditions of `Rule::unique` and `Rule::exists`.
+
 ## 0.2.0
 
 Maps of 0.1.0 can miss tables. Reading a project again with this version is worthwhile.

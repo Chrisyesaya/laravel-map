@@ -18,7 +18,8 @@ const parser = new phpParser.Engine({
 const SKIP = new Set(["vendor", "node_modules", "storage", ".git", "public", "bootstrap/cache"]);
 
 export function text(name: Node): string {
-  return typeof name === "string" ? name : name?.name ?? "";
+  const found: unknown = typeof name === "string" ? name : name?.name; // in $a->$$b() the name is a node of its own
+  return typeof found === "string" ? found : "";
 }
 
 export class Project {
@@ -136,10 +137,21 @@ export class Project {
     scan(tree.children);
   }
 
+  /** A class without a name, as in "new class { ... }", known by where it stands. */
+  unnamed(file: File, node: Node): string {
+    const { line, column } = node.loc.start, name = `class@${file.path}:${line}:${column}`;
+    if (!this.classes.has(name)) this.classes.set(name, { ...this.asClass(file, node, name), short: "class" });
+    return name;
+  }
+
   private addClass(file: File, node: Node): void {
     const short = text(node.name), name = file.namespace ? `${file.namespace}\\${short}` : short;
+    this.classes.set(name, this.asClass(file, node, name));
+  }
+
+  private asClass(file: File, node: Node, name: string): Klass {
     const list = (items: Node[] | null | undefined) => (items ?? []).map((n) => this.resolve(file, n));
-    this.classes.set(name, { name, short, file, node, parent: node.kind === "class" && node.extends ? this.resolve(file, node.extends) : null,
+    return ({ name, short: name.split("\\").at(-1)!, file, node, parent: node.kind === "class" && node.extends ? this.resolve(file, node.extends) : null,
       interfaces: list(node.implements), traits: node.body.filter((n: Node) => n.kind === "traituse").flatMap((n: Node) => list(n.traits)) });
   }
 

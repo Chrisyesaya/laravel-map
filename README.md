@@ -71,7 +71,11 @@ node src/cli.ts test/shop --json | jq -r '.apis[] | select(any(.tables[]; .name 
 
 ## What it does not know
 
-The map comes from reading, not from running. Where that ends, a step says **Not certain** instead of guessing.
+The map comes from reading, not from running, so no map can be promised to be complete. The aim is that it is never
+wrong in silence. Where reading ends, a step says **Not certain** instead of guessing. Code that uses tables but that no
+API leads to is listed below the APIs, so that a call this tool does not understand still leaves a trace.
+
+Before you delete a table or a column, search the code for its name as well.
 
 - Names of tables, columns or classes that come from a request, a configuration or a database.
 - Branches: an API lists the tables of all of them, unless the condition compares fixed texts.
@@ -87,17 +91,17 @@ The map comes from reading, not from running. Where that ends, a step says **Not
 
 Each of these runs with `npm test` or `npm run bench`, so you can check it.
 
-- Over 90 small projects ask one question each, such as "which tables does a query inside `whereIn` read?". The
+- Over 170 small projects ask one question each, such as "which tables does a query inside `whereIn` read?". The
   expected answers were worked out from the PHP, not copied from the output.
 - The benchmark makes projects whose right answer is known, with a repository, a service, a job and five APIs for
   each model. Read and changed columns have to match exactly:
 
   | files | APIs | tables | columns | exactly right | seconds | peak memory (MB) |
   |---|---|---|---|---|---|---|
-  | 145 | 100 of 100 | 40 | 360 | 100.0% | 0.6 | 96 |
-  | 705 | 500 of 500 | 200 | 1800 | 100.0% | 1.8 | 160 |
-  | 2805 | 2000 of 2000 | 800 | 7200 | 100.0% | 6.6 | 288 |
-  | 5605 | 4000 of 4000 | 1600 | 14400 | 100.0% | 13.6 | 373 |
+  | 145 | 100 of 100 | 40 | 360 | 100.0% | 0.6 | 92 |
+  | 705 | 500 of 500 | 200 | 1800 | 100.0% | 1.4 | 162 |
+  | 2805 | 2000 of 2000 | 800 | 7200 | 100.0% | 4.9 | 289 |
+  | 5605 | 4000 of 4000 | 1600 | 14400 | 100.0% | 9.1 | 379 |
 
   Measured on Windows 11 with Node 24.15.0, AMD Ryzen 5 5600H with Radeon Graphics. A large application takes seconds, not minutes.
 
@@ -121,6 +125,7 @@ More in [SECURITY.md](SECURITY.md).
 |---|---|
 | *is not a Laravel project* | The folder needs `composer.json` and `routes`. In VS Code it can also be one level below the open folder |
 | An API has no tables | Open it and look for **Not certain**. Without such a step, please [report it](https://github.com/Chrisyesaya/laravel-map/issues/new/choose): that is the kind of mistake that matters most |
+| *methods use tables, but no API leads there* | They are listed below the APIs. Often it is a command or dead code. If an API does call it, please report it |
 | A table is missing its columns | No migration makes it, so only the columns that the code names are known |
 | Two tables like `users` and `old:users` | Two connections have a table with that name |
 | A file could not be read | The page lists it below the APIs, and VS Code in **Output, Laravel Map** |

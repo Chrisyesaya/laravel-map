@@ -8,6 +8,7 @@ import type { Step } from "./flow.ts";
 export interface Api { id: string; method: string; uri: string; handler: string; file: string; line: number; /** The method that answers. */ target: { file: string; line: number } | null; middleware: string[]; steps: Step[];
   tables: { name: string; read: string[]; write: string[]; sent: string[]; actions: string[]; middleware: boolean }[]; unsure: number }
 export interface Result { project: string; apis: Api[]; problems: Problem[];
+  /** Code that uses tables, but that no API leads to. */ unreached: { name: string; file: string; line: number }[];
   tables: { name: string; model: string | null; inferred: boolean; place: string; columns: { name: string; type: string; nullable: boolean; references: Reference | null }[] }[] }
 
 export function analyze(root: string, name: string, remember = true): Result {
@@ -30,8 +31,10 @@ export function analyze(root: string, name: string, remember = true): Result {
         tables: [...[...flow.tables].map((t) => [...t, false] as const), ...[...flow.middleware].map((t) => [...t, true] as const)].map(([table, u, middleware]) => ({ name: table, middleware, read: [...u.read].sort(), write: [...u.write].sort(), sent: [...u.sent].sort(), actions: [...u.actions] })) };
     }),
     tables: [...schema.tables.values()].map((t) => ({ name: t.name, model: owner.get(t.name) ?? null, inferred: Boolean(t.inferred), place: [t.connection, t.path].filter(Boolean).join(" · "), columns: [...t.columns.values()] })),
+    unreached: [],
     problems: [...schema.problems, ...routes.problems, ...project.broken.map((b) => ({ text: `Could not be read: ${b.reason}`, file: b.path, line: 0 }))],
   };
+  result.unreached = tracer.unreached();
   settleNames(result, schema.tables);
   return result;
 }
