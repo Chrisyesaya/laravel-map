@@ -170,7 +170,8 @@ function parse(sql: string): Sql {
     // -- columns
     const from = own.filter((s) => !("real" in s) || byName.get(s.real)!.action !== "create"); // INSERT INTO a SELECT x FROM b: x is of b
     const single = from.length === 1 ? from[0] : own.length === 1 ? own[0] : null;
-    const lookup = (owner: string | null, column: string): Ref[] => {
+    const lookup = (owner: string | null | undefined, column: string | undefined): Ref[] => {
+      if (owner === undefined || !column) return []; // SQL that is not finished
       const source = owner === null ? single : sources.get(owner.toLowerCase());
       if (!source) return [];
       if ("real" in source) return [{ table: source.real, column }];

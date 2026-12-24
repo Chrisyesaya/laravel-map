@@ -376,7 +376,7 @@ export function readRoutes(project: Project): { routes: Route[]; problems: Probl
         if (name === "prefix" && first === null) problems.push({ text: "A route has a prefix that is not written out", file: file.path, line });
         if (name === "middleware") group.middleware.push(...given.flatMap(names));
         if (name === "withoutMiddleware") group.without.push(...given.flatMap(names));
-        if (name === "can" && first) group.middleware.push(`can:${first}`);
+        if (name === "can" && first) group.middleware.push(["can:" + first, ...given.slice(1).map(say).filter((s) => s !== null)].join(","));
         if ((name === "name" || name === "as") && first) group.name += first;
         if (name === "controller" && first) group.controller = first;
         if (name === "namespace" && first) group.namespace = [group.namespace, first].filter(Boolean).join("\\");

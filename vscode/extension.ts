@@ -148,6 +148,8 @@ export class LaravelMap implements vscode.CodeLensProvider, vscode.Disposable {
     await this.state("ready");
     this.log.appendLine(`${root}: ${many(result.apis.length, "API")}, ${many(result.tables.length, "table")}, ${Date.now() - begin} ms`);
     for (const p of result.problems) this.log.appendLine(`  ${p.file}:${p.line} ${p.text}`);
+    if (result.unreached.length) this.log.appendLine(`${many(result.unreached.length, "method")} with tables that no API leads to:`);
+    for (const u of result.unreached) this.log.appendLine(`  ${u.file}:${u.line} ${u.name}`);
   }
 
   private fill(result: Result): void {
