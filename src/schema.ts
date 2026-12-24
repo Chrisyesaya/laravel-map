@@ -420,7 +420,11 @@ export function readRoutes(project: Project): { routes: Route[]; problems: Probl
       return;
     }
     if (!VERBS.has(action.name)) return;
-    const several = action.name === "match", [uri, target] = several ? action.args.slice(1) : action.args, written = say(uri);
+    const several = action.name === "match", [uri, given] = several ? action.args.slice(1) : action.args, written = say(uri);
+    // ["uses" => "PostController@index", "as" => "posts", "middleware" => "auth"], or with the function as the item without a name
+    const named = held(given)?.kind === "array" && held(given).items.some((i: Node) => isString(i?.key)) ? given : null;
+    const target = named ? option(named, "uses") ?? held(named).items.find((i: Node) => i && !i.key)?.value : given;
+    if (named) attributes(["prefix", "middleware", "as", "namespace", "controller"].filter((n) => option(named, n)).map((name) => ({ name, args: [option(named, name)], node })));
     if (written === null) { problems.push({ text: "A route has an address that is not written out", file: file.path, line }); return; }
     const methods = several ? names(action.args[0]).map((m) => m.toUpperCase()) : [action.name.toUpperCase()];
     for (const method of methods) push(method, written, handler(project, file, held(target), group));
@@ -459,7 +463,8 @@ export function readRoutes(project: Project): { routes: Route[]; problems: Probl
   }
   for (const late of [false, true]) for (const file of own) {
     if (loaded.has(file.path) || (!late && inner.has(file.path))) continue;
-    load(file.path, start(/api[^/]*\.php$/.test(file.path) ? "api" : "web"), file, 1);
+    const api = /api[^/]*\.php$/.test(file.path), says = api && [...walk(file.tree)].some((n) => /^\/?api(\/|$)/.test((n.kind === "call" && text(n.what.offset) === "prefix" ? project.literal(file, args(n)[0]) : n.kind === "entry" && n.key?.value === "prefix" ? project.literal(file, n.value) : null) ?? ""));
+    load(file.path, start(api ? "api" : "web", api && !says ? "api" : ""), file, 1); // a file that writes "api" itself is loaded without it
   }
   return { routes, problems };
 }
@@ -475,9 +480,11 @@ function handler(project: Project, file: File, node: Node, group: Group, method 
   }
   if (isString(node)) {
     if (group.controller && !node.value.includes("@")) return { kind: "method", klass: group.controller, method: node.value };
-    const [klass, called] = node.value.split("@"); // the style of Laravel 7 and older
-    const base = `App\\Http\\Controllers${group.namespace ? `\\${group.namespace}` : ""}`;
-    return { kind: "method", klass: klass.includes("App\\") ? klass : `${base}\\${klass}`, method: called ?? method };
+    const [klass, called] = node.value.replace(/^\\/, "").split("@"); // the style of Laravel 7 and older
+    // The namespace of a group can be a whole one, or stand below the one of the controllers.
+    const inside = group.namespace ? `${group.namespace.replace(/^\\/, "")}\\${klass}` : klass, root = "App\\Http\\Controllers\\";
+    const found = [inside, `${root}${inside}`, klass].find((k) => project.classes.has(k));
+    return { kind: "method", klass: found ?? (klass.includes("App\\") ? klass : /(^|\\)Controllers(\\|$)/.test(group.namespace ?? "") ? inside : `${root}${inside}`), method: called ?? method };
   }
   return { kind: "unknown", text: node?.loc?.source ?? "" };
 }

@@ -32,7 +32,7 @@ const cases: [name: string, body: string, expected: string, files?: Record<strin
     "app/Contracts/Store.php": "interface Store { public function go(); }", "app/Services/A.php": "class A implements \\App\\Contracts\\Store { public function go() { return Post::count(); } }",
     "app/Services/B.php": "class B implements \\App\\Contracts\\Store { public function go() { return Comment::count(); } }",
     "app/Providers/P.php": "class P { public function register() { $this->app->bind(\\App\\Contracts\\Store::class, fn ($app) => new \\App\\Services\\B()); } }" }, "public function __construct(private \\App\\Contracts\\Store $s) {}"],
-  ["an interface with two classes and no binding", "return $this->s->go();", "?", {
+  ["an interface with two classes and no binding", "return $this->s->go();", "comments | posts", {
     "app/Contracts/Store.php": "interface Store { public function go(); }", "app/Services/A.php": "class A implements \\App\\Contracts\\Store { public function go() { return Post::count(); } }",
     "app/Services/B.php": "class B implements \\App\\Contracts\\Store { public function go() { return Comment::count(); } }" }, "public function __construct(private \\App\\Contracts\\Store $s) {}"],
   ["an action that is called like a function", "$save($request->all()); return $this->log(...)('x');", "logs w:message | posts w:title", { "app/Http/Controllers/Save.php": "class Save { public function __invoke($d) { Post::create(['title' => 1]); } }" },
@@ -59,7 +59,7 @@ const cases: [name: string, body: string, expected: string, files?: Record<strin
   ["a global scope", "return Post::where('title', 1)->count();", "posts r:status,title", { "app/Models/Post.php": "use Illuminate\\Database\\Eloquent\\Model; class Post extends Model { protected static function booted() { static::addGlobalScope('live', fn ($q) => $q->where('status', 1)); } }" }],
   ["the attribute Scope", "return Post::hot()->count();", "posts r:views", { "app/Models/Post.php": "use Illuminate\\Database\\Eloquent\\Model; class Post extends Model { #[\\Illuminate\\Database\\Eloquent\\Attributes\\Scope] protected function hot($q) { $q->where('views', '>', 9); } }" }],
   ["dynamic where, whereBelongsTo and whereRelation", "Post::whereTitleAndStatus(1, 2)->count(); Post::whereBelongsTo(User::find(1))->count(); return Post::whereRelation('comments', 'body', 1)->count();", "comments r:body,post_id | posts r:status,title,user_id | users r:id"],
-  ["a pivot with more columns", "Post::find(1)->tags()->attach(1, ['added' => 1]); Post::find(1)->tags()->sync([1]); return 1;", "post_tag r:post_id,tag_id w:post_id,tag_id d | posts r:id | ?"],
+  ["a pivot with more columns", "Post::find(1)->tags()->attach(1, ['added' => 1]); Post::find(1)->tags()->sync([1]); return 1;", "post_tag r:post_id,tag_id w:post_id,tag_id d | posts r:id"],
   ["methods of an instance that go to a query", "$p = Post::find(1); return $p->newQuery()->latest('views')->first()->title . $p->comments()->max('id');", "comments r:id,post_id | posts r:id,title,views"],
   // -- queries inside queries
   ["whereIn with a function", "return DB::table('posts')->whereIn('id', function ($q) { $q->select('post_id')->from('comments')->where('body', 1); })->count();", "comments r:body,post_id | posts r:id"],

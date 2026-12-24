@@ -72,7 +72,7 @@ function neighbours(name) {
 
 // -- the flow ------------------------------------------------------------------------
 const NAMES = { validate: "Check input", auth: "Permission", read: "Read", create: "Add", update: "Change", delete: "Delete", if: "If", else: "Otherwise", loop: "Repeat", transaction: "Transaction",
-  call: "Calls", job: "Job", event: "Event", observer: "Observer", mail: "Message", external: "Other service", stop: "Stop", respond: "Answer", leave: "Leave", unsure: "Not certain" };
+  call: "Calls", job: "Job", event: "Event", observer: "Observer", mail: "Message", external: "Other service", stop: "Stop", respond: "Answer", leave: "Leave", unsure: "Not certain", note: "Note" };
 const GROUP = { read: "is-read", create: "is-write", update: "is-write", delete: "is-delete", if: "is-if", else: "is-if", loop: "is-loop", transaction: "is-transaction", stop: "is-stop", respond: "is-answer", unsure: "is-unsure", job: "is-later", event: "is-later", observer: "is-later", mail: "is-later", external: "is-later" };
 
 function place(step) {
@@ -114,7 +114,8 @@ function apiView(api) {
       h("p", { class: "muted" }, api.handler, " · ", place(api), api.middleware.length > 0 && ` · ${api.middleware.join(", ")}`),
       h("p", null, changed.length ? ["Changes ", changed.map((t, i) => [i > 0 && ", ", h("button", { class: "table", type: "button", onclick: () => openTable(t.name) }, t.name)])] : "Changes nothing",
         `, uses ${many(own(api).length, "table")}.`),
-      api.unsure > 0 && h("p", { class: "warn" }, `${many(api.unsure, "place")} could not be followed for certain. Look for “Not certain” below.`)),
+      api.unsure > 0 && h("p", { class: "warn" }, `${many(api.unsure, "place")} could not be followed for certain. Look for “Not certain” below.`),
+      api.unsureBefore > 0 && h("p", { class: "muted" }, `${many(api.unsureBefore, "place")} in the code before it (middleware, or the constructor) could not be followed for certain.`)),
     api.steps.length ? flowView(api.steps) : h("p", { class: "empty" }, "Nothing was found in this API."),
   ];
 }
@@ -181,6 +182,8 @@ const everything = h("label", { class: "check" }, h("input", { type: "checkbox",
 document.body.append(...[
   !editor && h("aside", null, h("div", { class: "brand" }, h("strong", null, DATA.project), h("small", null, "Laravel Map")), tabs, search, list,
     DATA.problems.length > 0 && h("details", { class: "problems" }, h("summary", null, many(DATA.problems.length, "file or line"), " could not be read"), h("ul", null, DATA.problems.map((p) => h("li", null, p.text, " ", h("span", { class: "muted" }, `${p.file}:${p.line}`))))),
+    DATA.guards.length > 0 && h("details", { class: "problems" }, h("summary", null, many(DATA.guards.length, "place"), DATA.guards.length === 1 ? " that runs before APIs is not certain" : " that run before APIs are not certain"), h("p", { class: "muted" }, "Middleware and constructors of controllers run before many APIs, so they are listed here once."),
+      h("ul", null, DATA.guards.map((g) => h("li", null, g.text, " ", h("span", { class: "muted" }, `${g.file}:${g.line}, before ${many(g.apis, "API")}`))))),
     DATA.unreached.length > 0 && h("details", { class: "problems" }, h("summary", null, many(DATA.unreached.length, "method"), DATA.unreached.length === 1 ? " uses" : " use", " tables outside the APIs"), h("p", { class: "muted" }, "No API was found that leads here: a command, scheduled work, code that nothing calls, or a call that could not be followed."),
       h("ul", null, DATA.unreached.map((u) => h("li", null, u.name, " ", h("span", { class: "muted" }, `${u.file}:${u.line}`)))))),
   main,

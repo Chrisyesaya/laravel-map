@@ -48,7 +48,7 @@ Open /home/you/laravel-map/shop.html
 | `--out`, `-o` | Where to write the page |
 | `--name` | The name of the project in the page |
 | `--links` | Let file names open in VS Code. This writes the full path of the folder into the page |
-| `--json` | Print everything as JSON, for scripts of your own |
+| `--json` | Print everything as JSON, for scripts of your own. Steps of a helper that one API calls again stand there once, after that with `"repeated": true` |
 
 For example, all APIs that change `orders.status`, with [jq](https://jqlang.org):
 
@@ -67,7 +67,8 @@ node src/cli.ts test/shop --json | jq -r '.apis[] | select(any(.tables[]; .name 
 | **Query builder** | Joins, subqueries, unions, `when()`, raw parts, transactions, several connections |
 | **SQL** | SQL Server, PostgreSQL and MySQL: `WITH`, `MERGE`, updates with joins, SQL put together from pieces |
 | **Tables** | Migrations, schema dumps, and tables without either, with the columns that the code names |
-| **Around it** | Form requests, policies, API resources, jobs, events, listeners, mail, notifications |
+| **Around it** | Form requests, policies, API resources, transformers of League Fractal, jobs, events, listeners, mail, notifications |
+| **Interfaces** | The class that is bound to it, or else all classes of the project that stand behind it, like the branches of a condition |
 
 ## What it does not know
 
@@ -85,7 +86,9 @@ Before you delete a table or a column, search the code for its name as well.
 - `created_at` and `updated_at`, which Eloquent sets by itself, are not listed as changed. The own key of a table
   is not listed when only a relation needs it.
 - Stored procedures and triggers of the database.
-- A few very new words of PHP 8.5, such as `clone($a, [...])`. A file that cannot be read is listed as a problem.
+- Very large APIs. After 5000 calls, a method that the same API already used counts as doing the same again, and the API
+  says so. Compared with following everything, this left out at most 8 of 331 columns in the APIs that were tried.
+- New words of PHP that the parser does not have yet. A file that cannot be read is listed as a problem.
 
 ## How well it works
 
@@ -105,8 +108,35 @@ Each of these runs with `npm test` or `npm run bench`, so you can check it.
 
   Measured on Windows 11 with Node 24.15.0, AMD Ryzen 5 5600H with Radeon Graphics. A large application takes seconds, not minutes.
 
-  These projects are regular, and real ones are not, so do not expect the same share there. It was also tried on
-  one real application with 142 APIs, where a sample was compared with the code by hand.
+  These projects are regular, and real ones are not, so do not expect the same share there.
+
+### On real projects
+
+Five open source projects were read on 24 December 2026. *Not certain* counts the APIs with at least one such place in
+their own code. Places in middleware and in constructors of controllers are listed once for the whole project.
+
+  | project | commit | APIs | not certain | seconds |
+  |---|---|---|---|---|
+  | [Koel](https://github.com/koel/koel) | `4f8753e` | 307 | 239 | 5 |
+  | [Monica](https://github.com/monicahq/monica) | `62f5d4c` | 1179 | 382 | 15 |
+  | [BookStack](https://github.com/BookStackApp/BookStack) | `173fd86` | 347 | 191 | 7 |
+  | [Crater](https://github.com/crater-invoice/crater) | `05d5ce2` | 244 | 101 | 3 |
+  | [Firefly III](https://github.com/firefly-iii/firefly-iii) | `0c0fd18` | 646 | 362 | 35 |
+
+  Measured on two cores of an Intel Xeon at 2.8 GHz. Most of what is left has its answer outside the project: relations
+  that can lead to any table, and methods that a model gets from a package.
+
+Ten APIs of each were picked at random, and their tables were compared with the code of the controller and of the classes
+that it calls. That comparison is the work of an AI assistant reading the code, not of the authors of these projects. In
+very large APIs only the main tables were compared, not every column.
+
+- In the first comparison 14 of the 50 maps were incomplete, 6 of them without a single *Not certain*. Missing were
+  columns of the answer (Monica, Firefly III), tables that a scope joins (BookStack), and what a queued job or a relation
+  behind an interface changes (Koel). Five addresses of Koel had `api` twice. These are fixed, and each cause has a test.
+- After that, one known mistake is left: `DELETE /api/attachments/{id}` of BookStack does not list `entity_page_data`, which a
+  scope joins when a *relation* is loaded.
+- Tables of packages, such as those for roles and permissions, are not listed, as said above.
+- These 50 were also used to find mistakes, so expect more of them in other APIs.
 
 ## Privacy
 
