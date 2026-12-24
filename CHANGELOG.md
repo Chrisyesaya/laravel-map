@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.0
 
 No tool can know everything about a program without running it. This version is about never being wrong in silence:
 what is not known is said, and code that uses tables but is on no map is listed.

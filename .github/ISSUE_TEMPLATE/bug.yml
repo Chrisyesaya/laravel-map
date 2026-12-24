@@ -20,5 +20,5 @@ body:
     id: version
     attributes:
       label: Versions
-      placeholder: Laravel Map 0.2.0, Laravel 12, VS Code 1.100 or Node 24, Windows 11
+      placeholder: Laravel Map 0.3.0, Laravel 12, VS Code 1.100 or Node 24, Windows 11
     validations: { required: true }

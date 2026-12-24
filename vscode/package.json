@@ -2,7 +2,7 @@
   "name": "laravel-map",
   "displayName": "Laravel Map",
   "description": "See for each API of a Laravel project what its code does, and which tables and columns it reads, changes and sends.",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "publisher": "chrisyesaya",
   "private": true,
   "license": "Apache-2.0",
