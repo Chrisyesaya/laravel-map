@@ -49,6 +49,7 @@ Open /home/you/laravel-map/shop.html
 | `--name` | The name of the project in the page |
 | `--links` | Let file names open in VS Code. This writes the full path of the folder into the page |
 | `--no-steps` | Leaves the steps out of the JSON: only tables, columns and doubts. For a large project that is a small part of it |
+| `--against` | Compare with the same project in another folder, see below |
 | `--json` | Print everything as JSON, for scripts of your own. Steps of a helper that one API calls again stand there once, after that with `"repeated": true` |
 
 For example, all APIs that change `orders.status`, with [jq](https://jqlang.org):
@@ -56,6 +57,59 @@ For example, all APIs that change `orders.status`, with [jq](https://jqlang.org)
 ```bash
 node src/cli.ts test/shop --json | jq -r '.apis[] | select(any(.tables[]; .name == "orders" and (.write | index("status")))) | .id'
 ```
+
+## Before you merge: what does this branch change?
+
+Give it the same project twice, for example the main branch in a second folder:
+
+```bash
+git worktree add ../before main
+node src/cli.ts . --against ../before
+```
+
+```text
+## Laravel Map: 1 conflict
+
+### Gone, but still used
+- `products.stock`: the code of `POST /api/orders` still names it
+
+### What APIs do now
+- `POST /api/login` now writes `orders.total`
+```
+
+It lists tables and columns that APIs newly read, write or delete from, those they no longer use, new and removed APIs, and
+columns with another type. A migration that drops or renames something is checked against the code that is left:
+
+| | |
+|---|---|
+| **Gone, but still used** | The code of an API names the column or table. This breaks |
+| **Gone, and perhaps still used** | An API uses the table, and has a part that is not certain |
+| **Gone** | No API was seen to name it. Commands, scheduled work and Blade views are not looked at, so search for the name too |
+
+`--fail-on conflict,possible,write,uncertain` ends with an error for the kinds that you choose. `--json` and `--out FILE`
+work here as well.
+
+### On every pull request
+
+```yaml
+# .github/workflows/laravel-map.yml
+on: pull_request
+permissions:
+  contents: read
+  pull-requests: write   # only for the comment
+jobs:
+  map:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: Chrisyesaya/laravel-map@main   # better: the SHA of a commit
+        with:
+          fail-on: conflict
+          comment: "true"
+```
+
+Everything runs on the machine of GitHub Actions, and nothing is sent elsewhere. Pull requests from forks get the report in
+the summary of the job, but no comment, because GitHub does not let them write. Do not use `pull_request_target` for that.
 
 ## What it understands
 

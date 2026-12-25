@@ -10,13 +10,24 @@ export interface Api { id: string; method: string; uri: string; handler: string;
   /** How far this API could be followed. "cut": it makes more calls than are followed. "failed": this tool broke off.
    * "missing": its method or controller does not exist. Everything else that is not known makes it "uncertain". */ state: "complete" | "uncertain" | "cut" | "failed" | "missing";
   /** Places in the code of this API that are not certain. */ unsure: number; /** The same for its middleware and the constructor of its controller, which many APIs share. */ unsureBefore: number }
-export interface Result { project: string; apis: Api[]; problems: Problem[];
+/** A table, or one column of it, that is gone since the tables that were given. */
+export interface Gone { table: string; column: string | null; /** APIs whose code still names it. */ named: string[]; /** APIs that only answer with whole rows, and so no longer send it. */ sent: string[]; /** APIs that use the table and have a part that is not certain. */ open: string[] }
+export interface Result { project: string; apis: Api[]; problems: Problem[]; gone?: Gone[];
   /** Code that uses tables, but that no API leads to. */ unreached: { name: string; file: string; line: number }[];
   /** Places in middleware and constructors of controllers that are not certain, each once, with the number of APIs behind it. */ guards: { text: string; file: string; line: number; apis: number }[];
   tables: { name: string; model: string | null; inferred: boolean; place: string; columns: { name: string; type: string; nullable: boolean; references: Reference | null }[] }[] }
 
-export function analyze(root: string, name: string, remember = true, /** Called before each API, with the number that is done. */ progress: (done: number, all: number) => void = () => {}): Result {
+export function analyze(root: string, name: string, remember = true, /** Called before each API, with the number that is done. */ progress: (done: number, all: number) => void = () => {}, /** The tables before a change. What is gone since then is looked for in the code. */ before: Table[] = []): Result {
   const project = new Project(root), schema = readSchema(project), models = readModels(project), routes = readRoutes(project);
+  // Code that still names a table or a column that is gone can only be seen when the tracer knows them. They are put back
+  // for that, and taken out of the result.
+  const missing = new Set<string>(), lost = (table: string, column = "") => missing.has(`${table}.`) || missing.has(`${table}.${column}`);
+  for (const old of before) {
+    const now = schema.tables.get(old.name);
+    if (old.inferred) continue;
+    if (!now || now.inferred) { missing.add(`${old.name}.`); schema.tables.set(old.name, { ...old, columns: new Map(old.columns) }); continue; }
+    for (const [name, column] of old.columns) if (!now.columns.has(name)) { missing.add(`${old.name}.${name}`); now.columns.set(name, column); }
+  }
   const tracer = new Tracer(project, schema.tables, models, remember);
   const guards: Result["guards"] = [], known = new Map<string, Result["guards"][number]>();
   /** Each place once, however often the code comes by. */
@@ -55,8 +66,27 @@ export function analyze(root: string, name: string, remember = true, /** Called 
     problems: [...schema.problems, ...routes.problems, ...project.broken.map((b) => ({ text: `Could not be read: ${b.reason}`, file: b.path, line: 0 }))],
   };
   result.unreached = tracer.unreached();
+  if (missing.size) takeOut(result, missing, lost);
   settleNames(result, schema.tables);
   return result;
+}
+
+/** Moves what is gone from the tables of each API to its own list. */
+function takeOut(result: Result, missing: Set<string>, lost: (table: string, column?: string) => boolean): void {
+  const gone = new Map([...missing].map((key) => { const [table, column] = key.split(/\.(?=[^.]*$)/); return [key, { table, column: column || null, named: [] as string[], sent: [] as string[], open: [] as string[] }]; }));
+  for (const api of result.apis) {
+    for (const table of api.tables) {
+      for (const [key, one] of gone) {
+        if (one.table !== table.name) continue;
+        const named = one.column === null || table.read.includes(one.column) || table.write.includes(one.column);
+        if (named) one.named.push(api.id); else if (table.sent.includes(one.column!)) one.sent.push(api.id); else if (api.state !== "complete") gone.get(key)!.open.push(api.id);
+      }
+      for (const part of ["read", "write", "sent"] as const) table[part] = table[part].filter((c) => !lost(table.name, c));
+    }
+    api.tables = api.tables.filter((t) => !lost(t.name));
+  }
+  result.tables = result.tables.filter((t) => !missing.has(`${t.name}.`)).map((t) => ({ ...t, columns: t.columns.filter((c) => !lost(t.name, c.name)) }));
+  result.gone = [...gone.values()];
 }
 
 /** Tables with the same name get names that do not depend on which one was read first: the one on the usual

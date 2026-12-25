@@ -43,6 +43,8 @@ Found in Koel, Monica, BookStack, Crater and Firefly III:
 
 ### Added
 
+- `--against`: what a branch changes in the tables behind each API, and dropped or renamed columns that code still names.
+  With `--fail-on` for scripts, and an action for GitHub that can comment on pull requests.
 - `state` for each API in `--json`: `complete`, `uncertain`, `cut`, `failed` or `missing`.
 - `--no-steps` for a small JSON with only tables, columns and doubts.
 - A terminal shows how many APIs are done.

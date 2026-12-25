@@ -19,6 +19,7 @@ There is no build step for the reader: Node runs the TypeScript as it is.
 | `src/flow.ts` | Follows the code behind a route and notes the steps |
 | `src/sql.ts` | Reads tables and columns from SQL |
 | `src/analyze.ts` | Everything as one plain structure, which `--json` prints |
+| `src/compare.ts` | What is different between two folders of a project |
 | `page/` | The page, also inside VS Code |
 | `vscode/` | The extension |
 
@@ -36,3 +37,6 @@ Never use code, names or data of a company or a private project, also not in an 
 
 Set the same version in `package.json` and `vscode/package.json`, move the notes in `CHANGELOG.md` below that version,
 wait for CI on `main`, and attach the `laravel-map.vsix` that CI has built and tested to a new GitHub release.
+
+The command line is ready for npm: `npm pack` makes the package, and CI installs it in an empty folder. `"private": true` in
+`package.json` keeps it from being published by accident. Take that line out only for the release that should go there.
