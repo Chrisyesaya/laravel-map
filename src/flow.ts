@@ -547,9 +547,17 @@ export class Tracer {
 
   /** A function that is made here. When nothing runs it in the end, the API says so. */
   private made(node: Node, scope: Scope): Value {
-    if (!this.ran.has(node) && !this.waiting.has(node) && this.touches(scope.file, node.body)) this.waiting.set(node, { file: scope.file, line: node.loc?.start.line ?? 0 });
+    if (!this.ran.has(node) && !this.waiting.has(node) && (this.touches(scope.file, node.body) || this.leadsOn(node.body))) this.waiting.set(node, { file: scope.file, line: node.loc?.start.line ?? 0 });
     return { is: "function", node, scope };
   }
+
+  /** Whether a function calls a method of the project on $this or a class, that leads to a table. */
+  private leadsOn(body: Node): boolean {
+    let known = this.leaders.get(body);
+    if (known === undefined) this.leaders.set(body, known = [...walk(body)].some((n) => n.kind === "call" && ((n.what.kind === "propertylookup" && n.what.what.name === "this") || (n.what.kind === "staticlookup" && /^(self|static|parent)reference$/.test(n.what.what.kind))) && this.leads().has(text(n.what.offset).toLowerCase())));
+    return known;
+  }
+  private leaders = new WeakMap<object, boolean>();
 
   /** What is known about a value of this type when nothing else is. */
   private blank(file: File, type: Node): Value {
@@ -1040,6 +1048,7 @@ export class Tracer {
           if (model) return { ...one(model), pending: new Set(first?.is === "array" ? first.keys ?? [] : []), bound: "new" };
           if (this.project.is(klass, "JsonResource") || this.project.is(klass, "ResourceCollection")) return this.resource(klass, first ?? OTHER, scope, node);
           if (/^League\\Fractal\\Resource\\(Collection|Item|Primitive)$/.test(klass)) return this.fractal(klass, given, scope, node);
+          if (/^Symfony\\.*\\StreamedResponse$|^Illuminate\\.*\\StreamedEvent$/.test(klass)) { given.forEach((v) => { if (v.is === "function" || v.is === "method") this.invoke(v, [], scope, node); }); return { is: "class", klass }; } // it runs while the answer is sent
           return this.project.classes.has(klass) ? this.make(klass, given) : (this.looks(klass, scope) || given.forEach((v) => this.handed(v, short(klass), scope, node)), { is: "class", klass });
         }));
       }
@@ -2564,7 +2573,7 @@ export class Tracer {
       if (steps.length) this.at({ kind: "call", text: `${short(klass)} shapes the answer`, steps }, scope, node);
     }
     // A collection of resources without a shape of its own, or one that uses $this->collection: each row gets the shape of the resource below it.
-    if (this.project.is(klass, "ResourceCollection") && (!found || /\$this->collection\b|parent::toArray/.test(String(found.node.loc.source ?? "")))) {
+    if (this.project.is(klass, "ResourceCollection") && (!found || [...walk(found.node.body)].some((n) => (n.kind === "propertylookup" && text(n.offset) === "collection") || n.kind === "parentreference"))) {
       const below = this.collected(klass), row = this.element(inner);
       if (below) this.resource(below, row.is === "other" && !row.unknown ? inner : row, scope, node); else if (!found) this.send(inner);
     } else if (!found) this.send(inner);
