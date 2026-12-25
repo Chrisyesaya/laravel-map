@@ -81,6 +81,8 @@ const HIGHER = new Set(["average", "avg", "contains", "each", "every", "filter",
 const SAME = new Set(["fresh", "refresh", "tap", "makeHidden", "makeVisible", "append", "attributesToArray", "withoutRelations", "unique", "values", "filter", "sortBy", "sortByDesc", "reverse", "take", "reject", "loadMissing", "all", "toArray", "sort", "slice", "keyBy", "groupBy", "concat", "merge", "collect", "onQueue", "onConnection", "delay", "afterCommit"]);
 /** What Eloquent offers on a row without using a table. Any other method that has no code in the project comes from a package. */
 const HARMLESS = /^(get|set|is|was|has|merge|sync|unset|offset|to|make|broadcast|qualify|without|discard|initialize|fire|uses|resolve|route|encode|from|as|add)[A-Z]|^(is|only|except|trashed|relationLoaded|newInstance|newCollection|tap|jsonSerialize|cachedValue|enableLogging|preventsLazyLoading|incrementing|refresh|when|unless|dd|dump|currentAccessToken|tokenCan|tokenCant|withAccessToken|can|cannot|cant|canAny|markEmailAsVerified|sendEmailVerificationNotification|sendPasswordResetNotification|preferredLocale)$/;
+/** Methods of Laravel's own model among those names. On a model with a trait of a package, any other may be of the package: $user->hasRole(), $post->getFirstMedia(). */
+const LARAVEL = /^(get(Attributes?|AttributeValue|RawOriginal|Original|Changes|Dirty|Previous|Key(Name|Type)?|Qualified\w+|Table|Connection(Name|Resolver)?|Route(Key|KeyName)|QueueableId|Queueable\w+|Hidden|Visible|Fillable|Guarded|Casts|Dates|DateFormat|Appends|PerPage|Relations?|RelationValue|MorphClass|ForeignKey|ObservableEvents|TouchedRelations|(Created|Updated|Deleted)AtColumn|Incrementing|GlobalScopes?|Auth\w+|Remember\w+|Email\w+|MutatedAttributes|ArrayableItems)|set(Attribute|RawAttributes|Relations?|Connection|Hidden|Visible|Appends|KeyName|KeyType|Incrementing|PerPage|DateFormat|(Created|Updated)At|RememberToken|Touch\w*|UniqueIds)|has(Attribute|Cast|Getter|GetMutator|SetMutator|AttributeMutator|Appended|GlobalScope|NamedScope|AnyGlobalScopes|VerifiedEmail)|is(Dirty|Clean|Not|Fillable|Guarded|Unguarded|Relation|Ignoring\w*|ForceDeleting|SoftDeletable|ClassCastable|RelationLoaded|Broadcast\w*)|was(Changed|RecentlyCreated)|merge(Casts|Fillable|Guarded|Appends|Hidden|Visible|AttributesFrom\w+)|sync(Original(Attributes?)?|Changes)|unset(Relations?|EventDispatcher)|offset\w+|to(Array|Json|PrettyJson|Resource\w*|Base|Sql|RawSql)|make(Hidden|Visible)(If)?|broadcast\w+|qualify\w+|without\w+|discardChanges|initialize\w+|fire\w+|uses(Timestamps|UniqueIds)|resolve\w+|route\w+|encode\w+|from(Json|DateTime|Float|Encrypted\w+)|as(Date\w*|Json|Timestamp|Decimal)|add(ObservableEvents|GlobalScopes?|Hidden|Visible))$/;
 /** What a resource does by itself. Anything else that is called on it, it hands on to its row. */
 const RESOURCE = /^(response|resolve|toResponse|withResponse|jsonSerialize|toJson|preserveQuery|withQuery|jsonOptions|when|unless|whenHas|whenNotNull|whenAppended|whenAggregated|whenPivotLoaded|whenPivotLoadedAs|transform|merge|mergeWhen|mergeUnless|attributes)$/;
 /** Helpers of Laravel whose result has nothing to do with a table. */
@@ -143,11 +145,11 @@ export class Tracer {
   private usage = new Map<string, Usage>();
   private stack: string[] = [];
   /** What a method did when it was called with the same values before. Many APIs share the same helpers. */
-  private memory = new Map<string, { steps: Step[]; usage: Map<string, Usage>; result: Value; waiting: Map<Node, { file: File; line: number }>; ran: Set<Node> }>();
+  private memory = new Map<string, { steps: Step[]; usage: Map<string, Usage>; result: Value; waiting: Map<Node, { file: File; line: number }>; ran: Set<Node>; /** It returned $this. */ itself?: boolean; /** What it wrote into its own object. */ after?: Map<string, Value> }>();
   private remember: boolean;
   /** Calls followed for this API, and what each method did when it was last followed. */
   private calls = 0;
-  private latest = new Map<Node, { steps: Step[]; usage: Map<string, Usage>; result: Value; waiting: Map<Node, { file: File; line: number }>; ran: Set<Node> }>();
+  private latest = new Map<Node, { steps: Step[]; usage: Map<string, Usage>; result: Value; waiting: Map<Node, { file: File; line: number }>; ran: Set<Node>; /** It returned $this. */ itself?: boolean; /** What it wrote into its own object. */ after?: Map<string, Value> }>();
   private short = false;
   /** Counts the places where a method was not followed because it is already running. */
   private cuts = 0;
@@ -455,13 +457,17 @@ export class Tracer {
   /** Other tables with a column of this name. When there is one, it may have been joined in a way that was not seen. */
   private having(column: string, but: string): string[] { return [...this.tables.values()].filter((t) => t.name !== but && t.columns.has(column)).map((t) => t.name); }
 
-  /** The tables that every query of a model brings along, because a scope joins them. */
-  private beside(model: Model): string[] {
+  /** The tables that every query of a model brings along, because a scope joins them, and what it reads there. */
+  private brings(model: Model): Map<string, Set<string>> {
     let known = this.brought.get(model);
-    if (!known) { this.brought.set(model, known = []); this.inside(() => { known!.push(...this.begin(model).extra.keys()); }); }
-    return known;
+    if (!known) {
+      this.brought.set(model, new Map()); // for a scope that comes back to its own model
+      this.inside(() => { const query = this.begin(model); this.settle(query); known = query.extra; });
+      this.brought.set(model, known!);
+    }
+    return known!;
   }
-  private brought = new Map<Model, string[]>();
+  private brought = new Map<Model, Map<string, Set<string>>>();
 
   /** Whether the project itself gives this name to a result or a row: "count(*) as total", or $post->total = 1. */
   private named(name: string): boolean {
@@ -667,6 +673,7 @@ export class Tracer {
     if (type?.kind !== "name") return null;
     const name = this.project.resolve(file, type), model = this.models.get(name);
     if (model) return one(model);
+    if (/^Illuminate\\(Contracts\\Auth\\Authenticatable|Foundation\\Auth\\User)$/.test(name)) { const user = this.user(); return user.is === "other" ? null : user; } // who is logged in
     if (name === "Illuminate\\Http\\Request") return { is: "request", klass: null, rules: null };
     if (/^Illuminate\\.*Collection$/.test(name)) return { is: "array", keys: null, items: new Map(), each: UNKNOWN };
     if (this.project.is(name, "FormRequest")) return { is: "request", klass: name, rules: null };
@@ -1205,7 +1212,12 @@ export class Tracer {
     if (owner.is === "request") return /^(headers|attributes|query|request|cookies|files|server|session|json)$/.test(name) ? OTHER : UNKNOWN;
     if (owner.is === "other" && owner.unknown) return UNKNOWN;
     if (owner.is === "resource" && (name === "collection" || name === "resource")) return owner.inner;
-    if (owner.is === "resource") return this.property(owner.inner, name, scope, node);
+    if (owner.is === "resource") { // $this->post, where the constructor of the resource got it as Post $post
+      const maker = this.project.method(owner.klass, "__construct"), at = maker?.node.arguments.findIndex((p: Node) => p.flags && text(p.name) === name) ?? -1;
+      if (maker && at === 0) return owner.inner;
+      if (maker && at > 0) return this.typed(maker.owner.file, maker.node.arguments[at].type) ?? UNKNOWN;
+      return this.property(owner.inner, name, scope, node);
+    }
     if (owner.is === "object") {
       const magic = !owner.props.has(name) && !this.project.property(owner.klass, name) ? this.project.method(owner.klass, "__get") : null;
       if (magic && !this.declared(owner.klass, name)) return this.follow(magic, owner, [{ is: "text", value: name }], scope, node);
@@ -1248,7 +1260,7 @@ export class Tracer {
     if (!table || table.inferred || table.columns.has(name)) { touch(model.table); return { is: "field", refs: [{ table: model.table, column: name }] }; }
     else if (!["pivot", "exists", "wasRecentlyCreated"].includes(name) && !/_(count|sum|exists|avg)/.test(name)) {
       const message = `$${name} is not a column of ${model.table}, a relation or an accessor`, named = this.named(name), others = named ? [] : this.having(name, model.table);
-      const beside = this.beside(model).filter((t) => this.tables.get(t)?.columns.has(name)); // a scope of the model joins it
+      const beside = [...this.brings(model).keys()].filter((t) => this.tables.get(t)?.columns.has(name)); // a scope of the model joins it
       if (beside.length) { beside.forEach(touch); return { is: "field", refs: beside.map((table) => ({ table, column: name })) }; }
       if (others.length) this.unsure(`${message}${among(others)}`, scope, node);
       else if ((this.foreign(model.klass) && !named) || /notifications$/i.test(name)) this.unsure(`${message}. A package may add it`, scope, node); else this.remark(message, scope, node);
@@ -1307,6 +1319,7 @@ export class Tracer {
       this.data("read", relation.pivot, `${message}: which ones belong together`, relation.keys, [], scope, node);
       this.data("read", target.table, message, [target.key, ...reads], [], scope, node);
     } else this.data("read", target.table, message, [...relation.keys, ...reads], [], scope, node);
+    for (const [table, columns] of this.brings(target)) this.data("read", table, `A scope of ${target.klass.short} joins it`, [...columns], [], scope, node);
   }
 
   // -- calls -----------------------------------------------------------------
@@ -1589,7 +1602,8 @@ export class Tracer {
     if (known && known === again) { this.short = true; this.cuts++; }
     if (known) {
       steps = known.steps;
-      result = copy(known.result) ?? OTHER;
+      result = known.itself && self ? self : copy(known.result) ?? OTHER;
+      if (known.after && self?.is === "object") for (const [k, v] of known.after) self.props.set(k, copy(v)!);
       add(this.usage, known.usage);
       for (const n of known.ran) { this.ran.add(n); this.waiting.delete(n); }
       for (const [n, at] of known.waiting) if (!this.ran.has(n)) this.waiting.set(n, at);
@@ -1599,10 +1613,13 @@ export class Tracer {
       this.usage = new Map();
       this.waiting = new Map();
       this.ran = new Set();
+      const old = key !== null && self?.is === "object" ? new Map(self.props) : new Map<string, Value>();
       steps = this.inside(() => { result = this.run(found, self, values); });
-      const kept = copy(result);
+      const itself = self !== null && result === self, kept = copy(result); // return $this
       // Only when it left the given values as they were, and did not stop because of what runs around it.
-      if (key !== null && kept && cuts === this.cuts && print().join("\u0002") === before.join("\u0002")) this.memory.set(key, { steps, usage: this.usage, result: kept, waiting: this.waiting, ran: this.ran });
+      // What it wrote into its own object is kept as well, and written again the next time.
+      const now = key !== null && kept && cuts === this.cuts ? print() : null, after = now && self?.is === "object" && now[0] !== before[0] ? changes(old, self.props) : undefined;
+      if (now && now.slice(1).join("\u0002") === before.slice(1).join("\u0002") && (now[0] === before[0] || after)) this.memory.set(key!, { steps, usage: this.usage, result: kept!, waiting: this.waiting, ran: this.ran, itself, after });
       this.latest.set(found.node, { steps, usage: this.usage, result: kept ?? OTHER, waiting: this.waiting, ran: this.ran });
       for (const n of this.ran) { ran.add(n); waiting.delete(n); }
       for (const [n, at] of this.waiting) if (!ran.has(n)) waiting.set(n, at);
@@ -1825,7 +1842,9 @@ export class Tracer {
       case "restore": this.data("update", model.table, `Restore the ${named}`, [model.key], ["deleted_at"], scope, node); return owner;
       case "touch": this.data("update", model.table, `Set the time of the last change`, [model.key], ["updated_at"], scope, node); return owner;
       case "refresh": case "fresh": this.data("read", model.table, `Read the ${named} again`, [model.key], [], scope, node); return owner;
-      case "createToken": this.at({ kind: "create", text: "Create an API token (table of Laravel Sanctum)" }, scope, node); return OTHER;
+      case "hasVerifiedEmail": this.property(owner, "email_verified_at", scope, node); return OTHER;
+      case "markEmailAsVerified": case "markEmailAsUnverified": this.write("update", model, `Save whether the address of the ${named} is confirmed`, [model.key], ["email_verified_at"], false, scope, node); this.observe(owner, "update", scope, node); return OTHER;
+      case "createToken": this.at({ kind: "create", text: "Create an API token (table of Laravel Sanctum or Passport)" }, scope, node); return OTHER;
       case "notify": this.mailStep(given[0], scope, node); return OTHER;
       case "setTable": this.unsure("The table of a model is changed while running", scope, node); return owner;
       case "getTable": return { is: "text", value: model.table };
@@ -1839,7 +1858,7 @@ export class Tracer {
         given.forEach((a) => { if (this.callable(a, scope)) this.closure(a, scope, [owner]); });
         if (/^(shouldCache|withoutObjectCaching)$/.test(name)) return owner; // of an accessor
         if (!HARMLESS.test(name) && !this.foreign(model.klass) && this.elsewhere(model.klass, name)) this.remark(`${model.klass.short} has no method ${name}(). Another class of the project has`, scope, node);
-        else if (!HARMLESS.test(name)) this.unsure(`${name}() of ${model.klass.short} has no code in this project, and may use a table`, scope, node);
+        else if (!HARMLESS.test(name) || (/^(get|set|is|was|has|merge|sync|unset|to|make|add|as|from)[A-Z]/.test(name) && !LARAVEL.test(name) && this.foreign(model.klass))) this.unsure(`${name}() of ${model.klass.short} has no code in this project, and may use a table`, scope, node);
         return OTHER;
     }
   }
@@ -2007,7 +2026,10 @@ export class Tracer {
   private query(query: Query, name: string, node: Node, scope: Scope): Value {
     const given = args(node), { model } = query;
     const scoped = model && this.scoped(model, name);
-    if (scoped) { this.run(scoped, one(model), [query, ...given.map((a) => this.eval(a, scope))]); return query; }
+    if (scoped) { // a scope can also end the query: return $query->paginate($limit)
+      const made = this.run(scoped, one(model), [query, ...given.map((a) => this.eval(a, scope))]), ends = (made.is === "either" ? made.options : [made]).filter((o) => o.is !== "other");
+      return ends.length ? either(ends) : query;
+    }
     if (name === "scopes" && model) { // scopes("visible"), scopes(["visible", "by" => [$user]])
       const held = this.eval(given[0], scope), wanted: [string, Value[]][] = held.is === "array" ? [...(held.list ?? []).flatMap((v) => texts(v)).map((n): [string, Value[]] => [n, []]), ...[...held.items].map(([k, v]): [string, Value[]] => [k, v.is === "array" ? v.list ?? [] : [v]])] : texts(held).map((n) => [n, []]);
       if (!wanted.length || (held.is === "array" && held.open)) this.unsure("The scopes of a query are chosen while running", scope, node);
@@ -2591,6 +2613,20 @@ function fingerprint(value: Value, depth = 0): string | null {
     case "array": return wrap(`a:${value.keys}:${value.open}`, all([...value.items, ...(value.list ?? []).map((v, i): [string, Value] => [`#${i}`, v]), ...(value.each ? [["*", value.each] as [string, Value]] : [])]));
     default: return null; // a query, or a function with the variables around it
   }
+}
+
+/** The properties that a method has set, or undefined when it changed something inside an object that others may hold. */
+function changes(old: Map<string, Value>, now: Map<string, Value>): Map<string, Value> | undefined {
+  const set = new Map<string, Value>();
+  for (const [k, v] of now) {
+    const before = old.get(k);
+    if (before === v && !["object", "array", "either", "model", "models", "resource"].includes(v.is)) continue;
+    if (before === v && v.is !== "array") { if (v.is === "object" || v.is === "either" || v.is === "resource") return undefined; continue; }
+    const kept = copy(v);
+    if (!kept) return undefined;
+    set.set(k, kept);
+  }
+  return [...old.keys()].every((k) => now.has(k)) ? set : undefined;
 }
 
 /** The same value for another reader, who may change it. Null when that cannot be done. */

@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.0 - 2026-12-25
 
 Maps of 0.3.0 can miss tables without a warning, against what it promised. This was found by reading five open source
 projects: Koel, Monica, BookStack, Crater and Firefly III.
@@ -13,6 +13,12 @@ projects: Koel, Monica, BookStack, Crater and Firefly III.
 - A project could fill the memory until reading stopped, since columns in a sum were noted twice each time.
 - Transformers of League Fractal, `items()` of a page of results, jobs sent through a facade of the project, relations
   through an interface, scopes that a builder adds when it is made, and columns that a method names.
+- Scopes that end the query, as in `return $query->paginate($limit)`: the columns of the answer were missing.
+- Tables that a scope joins, when a relation is loaded.
+- Resources that name their row in the constructor, and a user that is asked for by the contract `Authenticatable`.
+- `markEmailAsVerified()` changes a column.
+- Methods that a package adds to a model, such as `hasRole()` and `getFirstMedia()`, were left out without a word. They now
+  say *Not certain*.
 - Doubts and tables in constructors were counted, but no step showed them.
 - `$a instanceof ($b->type())` and `clone (...)` around anything but a variable: the whole file could not be read.
 - A file of routes that writes the prefix `api` itself got it twice.

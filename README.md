@@ -87,7 +87,7 @@ Before you delete a table or a column, search the code for its name as well.
   is not listed when only a relation needs it.
 - Stored procedures and triggers of the database.
 - Very large APIs. After 5000 calls, a method that the same API already used counts as doing the same again, and the API
-  says so. Compared with following everything, this left out at most 8 of 331 columns in the APIs that were tried.
+  says so. Compared with following everything, this left out at most 7 of 333 columns in the APIs that were tried.
 - New words of PHP that the parser does not have yet. A file that cannot be read is listed as a problem.
 
 ## How well it works
@@ -112,31 +112,33 @@ Each of these runs with `npm test` or `npm run bench`, so you can check it.
 
 ### On real projects
 
-Five open source projects were read on 24 December 2026. *Not certain* counts the APIs with at least one such place in
+Five open source projects were read on 25 December 2026. *Not certain* counts the APIs with at least one such place in
 their own code. Places in middleware and in constructors of controllers are listed once for the whole project.
 
   | project | commit | APIs | not certain | seconds |
   |---|---|---|---|---|
-  | [Koel](https://github.com/koel/koel) | `4f8753e` | 307 | 239 | 5 |
-  | [Monica](https://github.com/monicahq/monica) | `62f5d4c` | 1179 | 382 | 15 |
-  | [BookStack](https://github.com/BookStackApp/BookStack) | `173fd86` | 347 | 191 | 7 |
-  | [Crater](https://github.com/crater-invoice/crater) | `05d5ce2` | 244 | 101 | 3 |
-  | [Firefly III](https://github.com/firefly-iii/firefly-iii) | `0c0fd18` | 646 | 362 | 35 |
+  | [Koel](https://github.com/koel/koel) | `4f8753e` | 307 | 245 | 5 |
+  | [Monica](https://github.com/monicahq/monica) | `62f5d4c` | 1179 | 390 | 13 |
+  | [BookStack](https://github.com/BookStackApp/BookStack) | `173fd86` | 347 | 191 | 6 |
+  | [Crater](https://github.com/crater-invoice/crater) | `05d5ce2` | 244 | 128 | 3 |
+  | [Firefly III](https://github.com/firefly-iii/firefly-iii) | `0c0fd18` | 646 | 362 | 36 |
 
   Measured on two cores of an Intel Xeon at 2.8 GHz. Most of what is left has its answer outside the project: relations
   that can lead to any table, and methods that a model gets from a package.
 
-Ten APIs of each were picked at random, and their tables were compared with the code of the controller and of the classes
-that it calls. That comparison is the work of an AI assistant reading the code, not of the authors of these projects. In
-very large APIs only the main tables were compared, not every column.
+APIs were picked at random, and their tables were compared with the code of the controller and of the classes that it
+calls. That comparison is the work of an AI assistant reading the code, not of the authors of these projects. In very
+large APIs only the main tables were compared, not every column.
 
-- In the first comparison 14 of the 50 maps were incomplete, 6 of them without a single *Not certain*. Missing were
-  columns of the answer (Monica, Firefly III), tables that a scope joins (BookStack), and what a queued job or a relation
-  behind an interface changes (Koel). Five addresses of Koel had `api` twice. These are fixed, and each cause has a test.
-- After that, one known mistake is left: `DELETE /api/attachments/{id}` of BookStack does not list `entity_page_data`, which a
-  scope joins when a *relation* is loaded.
-- Tables of packages, such as those for roles and permissions, are not listed, as said above.
-- These 50 were also used to find mistakes, so expect more of them in other APIs.
+  | sample | APIs | incomplete | of those, without any *Not certain* |
+  |---|---|---|---|
+  | First | 50 | 14 | 6 |
+  | Second, after fixing the first | 30 others | 4 | 3 |
+  | Third, only APIs without *Not certain* | 20 others | 2 | 2 |
+
+Each cause was fixed and has a test, apart from one map that says *Not certain*: `getCoverArt` of Koel, where the class of
+a model is worked out from the name of another class. Since every sample still found something, expect that a few maps in
+other projects are incomplete without saying so.
 
 ## Privacy
 
