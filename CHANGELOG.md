@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.4.0 - 2026-12-25
+## 0.4.0
 
 Maps of 0.3.0 can miss tables without a warning, against what it promised. This was found by reading five open source
 projects: Koel, Monica, BookStack, Crater and Firefly III.
