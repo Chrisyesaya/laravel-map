@@ -106,6 +106,7 @@ for (const [name, body, expected, files, members] of cases) test(name, () => ass
 
 // The same for five more projects: Akaunting, Invoice Ninja, Pixelfed, Snipe-IT and Solidtime.
 const JOB = "class Job { protected $model; public function __construct(...$given) { $this->first(...$given); } public function first(...$given): void { if ($given[0] instanceof \\Illuminate\\Database\\Eloquent\\Model) { $this->model = $given[0]; } } }";
+const RES = "class R extends \\Illuminate\\Http\\Resources\\Json\\JsonResource { public function toArray($r) { return ['t' => $this->title]; } }";
 const more: typeof cases = [
   ["a list that is spread into parameters", "(new Remove(Post::find(1)))->handle(); return 1;", "posts r:id d", { [`${C}Job.php`]: JOB, [`${C}Remove.php`]: "class Remove extends Job { public function handle() { $this->model->delete(); } }" }],
   ["a list with names that is spread", "return $this->go(...['b' => 1, 'a' => Post::find(1)]);", "posts r:id,title", {}, "private function go($a, $b) { return $a->title; }"],
@@ -115,6 +116,10 @@ const more: typeof cases = [
   ["logging in by a number", "Auth::loginUsingId(1); return 1;", "users r:id"],
   ["a link for a new password", "return $this->broker()->sendResetLink($request->only('email'));", "password_reset_tokens r:created_at,email w:created_at,email,token | users r:email", {}, "private function broker() { return \\Illuminate\\Support\\Facades\\Password::broker(); }"],
   ["a new password", "return Password::reset($request->all(), function ($user) { $user->name = 'x'; $user->save(); });", "password_reset_tokens r:created_at,email,token d | users r:email,id w:name"],
+  ["a collection of resources that names them", "return new Many(Post::where('status', 1)->paginate());", "posts r:status,title", { [`${C}R.php`]: RES, [`${C}Many.php`]: "class Many extends \\Illuminate\\Http\\Resources\\Json\\ResourceCollection { public $collects = R::class; }" }],
+  ["a collection of resources by its name", "return new RCollection(Post::all());", "posts r:title", { [`${C}R.php`]: RES, [`${C}RCollection.php`]: "class RCollection extends \\Illuminate\\Http\\Resources\\Json\\ResourceCollection { public function toArray($r) { return ['data' => $this->collection]; } }" }],
+  ["one row of a list, by its key", "$all = Post::all()->keyBy('id'); return $all->get(5)->title . $all->pull(6)->body . $all->random()->views;", "posts r:body,title,views"],
+  ["a column with the name of its table", "return Post::live()->count();", "posts r:status,views", { "app/Models/Post.php": `${E}class Post extends Model { public function scopeLive($q) { return $q->where($this->qualifyColumn('status'), 1)->orderBy($q->qualifyColumn('views')); } }` }],
   ["a list with thousands of texts", `return Post::whereIn('status', [${Array.from({ length: 30000 }, (_, i) => `'a${i}'`).join()}])->count();`, "posts r:status"],
   ["a static property that a loop of calls sets", "Box::go(3); return Box::rows();", "posts r:title", { [`${C}Box.php`]: "class Box { private static $by = 'views'; private static $last = null; public static function go($n) { self::$last = $n > 1; self::$by = 'title'; if ($n) { return self::go($n - 1); } } public static function rows() { return Post::where(self::$by, 1)->count(); } }" }],
   ["a static property that is set again by a call that is remembered", "Box::by('title'); Box::by('body'); Box::by('title'); return Box::rows();", "posts r:title", { [`${C}Box.php`]: "class Box { private static $by = 'views'; public static function by($c) { self::$by = $c; } public static function rows() { return Post::where(self::$by, 1)->count(); } }" }],
@@ -126,6 +131,19 @@ test("models that find themselves by the address", () => {
   assert.equal(of("public function resolveRouteBinding($value, $field = null) { return $this->resolveRouteBindingQuery($this, $value, $field)->where('status', 1)->firstOrFail(); }"), "posts r:id,status");
   assert.equal(of("public function resolveRouteBinding($value, $field = null) { return parent::resolveRouteBinding($value, 'title'); }"), "posts r:title");
   assert.equal(of("public function resolveRouteBindingQuery($query, $value, $field = null) { return $query->where('views', $value); }"), "posts r:views");
+});
+
+test("a migration that goes through a list of tables", () => {
+  const change = "Schema::table($t, function ($table) { $table->renameColumn('user_id', 'made_by'); });";
+  for (const [list, more] of [["$this->names()", "private function names() { return ['posts', 'comments']; }"], ["$this->names", "private $names = ['posts', 'comments'];"]]) {
+    const one = api("return Comment::find(1)->made_by . Post::find(1)->made_by;", { "database/migrations/2025_01_01_000000_x.php": `use Illuminate\\Support\\Facades\\Schema; return new class extends \\Illuminate\\Database\\Migrations\\Migration { public function up(): void { foreach (${list} as $t) { if (Schema::hasColumn($t, 'user_id')) { ${change} } } } ${more} };` });
+    assert.equal(show(one), "comments r:id,made_by | posts r:id,made_by");
+  }
+});
+
+test("a column that is only partly known is said", () => {
+  const one = api("$by = in_array($request->by, ['title', 'views']) ? $request->input('by') : 'title'; return Post::orderBy('posts.' . $by)->get();");
+  assert.ok(flat(one.steps).some((s) => /by a column chosen in/.test(s.text)));
 });
 
 test("the namespace of the controllers in a property of the provider", () => {

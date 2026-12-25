@@ -1832,10 +1832,14 @@ export class Tracer {
       let mapped: Value = OTHER;
       const steps = this.inside(() => { for (const a of given) { const held = this.callable(a, scope) ?? this.eval(a, scope); if (["function", "method", "object"].includes(held.is)) mapped = this.invoke(held, name === "reduce" ? [OTHER, item] : name === "pipe" || name === "tap" || name === "when" ? [owner] : [item], scope, node); } });
       if (steps.length) this.at({ kind: "loop", text: `for each of ${source(node.what.what)}`, steps }, scope, node);
-      if (ONE.has(name) || name === "last") return item;
+      if (ONE.has(name) || ["last", "random", "pop", "shift"].includes(name)) return item;
+      if ((name === "get" || name === "pull") && given.length) { // one row, by its key
+        const held = owner.is === "array" && isString(given[0]) ? owner.items.get(given[0].value) : undefined;
+        return held ?? (given[1] ? either([item, this.callable(given[1], scope) ?? this.eval(given[1], scope)]) : item);
+      }
       if (/^(chunk|split|splitIn|partition|sliding|chunkWhile|groupBy)$/.test(name) && owner.is !== "array") return { is: "array", keys: null, items: new Map(), each: owner }; // lists of lists
       if (name === "map" || name === "flatMap" || name === "mapWithKeys" || name === "mapInto" || name === "through") return { is: "array", keys: null, items: new Map(), each: mapped };
-      return SAME.has(name) || /^(each|where.*|chunk|split|splitIn|partition|skip|slice|take|takeWhile|skipWhile|random|shuffle|nth|forPage|diff|intersect|duplicates|only|except|sliding|zip|pad|dedupe|getCollection|setCollection|items|withQueryString|appends|through|tap|pipe|when|unless|getIterator|lazy|remember|eager|values|collapse|flatten|sole|toBase|find|get|pull|pop|shift)$/.test(name) ? owner : item.is === "model" && !COUNTS.test(name) ? UNKNOWN : OTHER;
+      return SAME.has(name) || /^(each|where.*|chunk|split|splitIn|partition|skip|slice|take|takeWhile|skipWhile|shuffle|nth|forPage|diff|intersect|duplicates|only|except|sliding|zip|pad|dedupe|getCollection|setCollection|items|withQueryString|appends|through|tap|pipe|when|unless|getIterator|lazy|remember|eager|values|collapse|flatten|sole|toBase|find|get|pull)$/.test(name) ? owner : item.is === "model" && !COUNTS.test(name) ? UNKNOWN : OTHER;
     }
     const before = this.steps.length;
     for (const a of given) if (this.callable(a, scope)) this.closure(a, scope, []); else this.handed(this.eval(a, scope), `${name}()`, scope, node);
@@ -1956,6 +1960,7 @@ export class Tracer {
       case "notify": this.mailStep(given[0], scope, node); return OTHER;
       case "setTable": this.unsure("The table of a model is changed while running", scope, node); return owner;
       case "getTable": return { is: "text", value: model.table };
+      case "qualifyColumn": return written([{ is: "text", value: `${model.table}.` }, values[0] ?? OTHER]);
       case "getKeyName": return { is: "text", value: model.key };
       case "getQualifiedKeyName": return { is: "text", value: `${model.table}.${model.key}` };
       case "getMorphClass": return { is: "text", value: snake(model.klass.short) }; // stands for the name, which often becomes part of an alias
@@ -2264,6 +2269,7 @@ export class Tracer {
     }
     if (name === "union" || name === "unionAll") { this.absorb(query, this.callable(given[0], scope) ?? this.eval(given[0], scope), scope, node); return query; }
     if (name === "getGrammar" || name === "getConnection") return OTHER;
+    if (name === "qualifyColumn") return written([{ is: "text", value: `${(query.table ?? "").split(":").at(-1)}.` }, this.eval(given[0], scope)]);
     if (name === "from") { const [written] = this.words(given[0], scope); query.table = this.table(query, isString(given[1]) ? `${written} as ${given[1].value}` : written); return query; }
     if (name === "when" || name === "unless") {
       const test = this.callable(given[0], scope) ? this.closure(given[0], scope, [query]) : this.eval(given[0], scope);
@@ -2298,7 +2304,11 @@ export class Tracer {
     if (this.callable(first, scope)) this.closure(first, scope, [query]);
     else if (first?.kind === "call") {
       this.rawInside([first], scope, first, query);
-      if (!this.isRaw(first)) { const held = this.eval(first, scope); if (held.is === "query") this.absorb(query, held, scope, node); else texts(held).forEach((c) => this.column(query, c)); }
+      if (!this.isRaw(first)) { 
+        const held = this.eval(first, scope), names = texts(held);
+        if (held.is === "query") this.absorb(query, held, scope, node);
+        else { names.forEach((c) => this.column(query, c)); if (!names.length) query.notes.push(`by a column chosen in ${source(first)}`); }
+      }
     } else if (first?.kind === "array") {
       for (const item of first.items) { // ["status" => 1, ["views", ">", 2], "title"]
         const inner = item?.value;
@@ -2309,7 +2319,7 @@ export class Tracer {
     } else if (first) {
       const held = this.eval(first, scope), names = held.is === "array" ? [...(held.keys ?? []), ...(held.list ?? []).flatMap((v) => texts(v))] : texts(held);
       names.forEach((c) => this.column(query, c));
-      if (!names.length || (held.is === "either" && held.options.some((o) => o.is === "other"))) query.notes.push(`by a column chosen in ${source(first)}`);
+      if (!names.length || (held.is === "either" && held.options.some((o) => o.is === "other" || (o.is === "text" && o.value.includes(HOLE))))) query.notes.push(`by a column chosen in ${source(first)}`);
     }
     for (const a of given.slice(1)) {
       if (PAIRS.test(name)) this.words(a, scope).filter((c) => /\w/.test(c) && !/^(and|or|like)$/i.test(c)).forEach((c) => this.column(query, c));
@@ -2489,7 +2499,7 @@ export class Tracer {
       const held = this.callable(given[0], scope) ?? this.eval(given[0], scope), names = texts(held);
       if (["function", "method", "query"].includes(held.is)) { const query = fresh(null, null, connection); this.query(query, "from", node, scope); return query; }
       const all: Value[] = names.map((written) => { const query = fresh(null, null, connection); query.table = this.table(query, isString(given[1]) ? `${written} as ${given[1].value}` : written); return query; });
-      if (!names.length || (held.is === "either" && held.options.some((o) => o.is === "other"))) all.push(fresh(null, null, connection));
+      if (!names.length || (held.is === "either" && held.options.some((o) => o.is === "other" || (o.is === "text" && o.value.includes(HOLE))))) all.push(fresh(null, null, connection));
       return either(all);
     }
     if (name === "query") return fresh(null, null, connection);
@@ -2553,8 +2563,23 @@ export class Tracer {
       this.sending = outer;
       if (steps.length) this.at({ kind: "call", text: `${short(klass)} shapes the answer`, steps }, scope, node);
     }
+    // A collection of resources without a shape of its own, or one that uses $this->collection: each row gets the shape of the resource below it.
+    if (this.project.is(klass, "ResourceCollection") && (!found || /\$this->collection\b|parent::toArray/.test(String(found.node.loc.source ?? "")))) {
+      const below = this.collected(klass), row = this.element(inner);
+      if (below) this.resource(below, row.is === "other" && !row.unknown ? inner : row, scope, node); else if (!found) this.send(inner);
+    } else if (!found) this.send(inner);
     for (const one of beside) this.follow(one, self, [], scope, node);
     return self;
+  }
+
+  private send(value: Value): void { const outer = this.sending; this.sending = true; this.respond(value); this.sending = outer; }
+
+  /** The resource for each row: $collects, or TagCollection for Tag or TagResource. */
+  private collected(klass: string): string | null {
+    const named = this.project.property(klass, "collects"), file = this.project.classes.get(klass)?.file;
+    if (named && file) return this.project.literal(file, named, new Map(), klass);
+    const base = klass.replace(/Collection$/, "");
+    return base === klass ? null : [base, `${base}Resource`].find((k) => this.project.is(k, "JsonResource")) ?? null;
   }
 
   /** new Collection($rows, $transformer) of League Fractal: the transformer makes the answer from each row. */
