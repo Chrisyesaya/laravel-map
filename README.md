@@ -48,6 +48,7 @@ Open /home/you/laravel-map/shop.html
 | `--out`, `-o` | Where to write the page |
 | `--name` | The name of the project in the page |
 | `--links` | Let file names open in VS Code. This writes the full path of the folder into the page |
+| `--no-steps` | Leaves the steps out of the JSON: only tables, columns and doubts. For a large project that is a small part of it |
 | `--json` | Print everything as JSON, for scripts of your own. Steps of a helper that one API calls again stand there once, after that with `"repeated": true` |
 
 For example, all APIs that change `orders.status`, with [jq](https://jqlang.org):
@@ -112,33 +113,48 @@ Each of these runs with `npm test` or `npm run bench`, so you can check it.
 
 ### On real projects
 
-Five open source projects were read on 25 December 2026. *Not certain* counts the APIs with at least one such place in
-their own code. Places in middleware and in constructors of controllers are listed once for the whole project.
+Ten open source projects were read on 25 December 2026, each at one commit. An API is in one of these groups:
 
-  | project | commit | APIs | not certain | seconds |
-  |---|---|---|---|---|
-  | [Koel](https://github.com/koel/koel) | `4f8753e` | 307 | 245 | 5 |
-  | [Monica](https://github.com/monicahq/monica) | `62f5d4c` | 1179 | 390 | 13 |
-  | [BookStack](https://github.com/BookStackApp/BookStack) | `173fd86` | 347 | 191 | 6 |
-  | [Crater](https://github.com/crater-invoice/crater) | `05d5ce2` | 244 | 128 | 3 |
-  | [Firefly III](https://github.com/firefly-iii/firefly-iii) | `0c0fd18` | 646 | 362 | 36 |
+- *complete*: no place in its own code is marked. This does not promise that nothing is missing, see below.
+- *not certain*: at least one place is marked.
+- *cut*: it makes more than 5000 calls, and says so. It may miss more than the others.
+- *no method*: the route names a method that does not exist, so that it can only answer with an error.
 
-  Measured on two cores of an Intel Xeon at 2.8 GHz. Most of what is left has its answer outside the project: relations
-  that can lead to any table, and methods that a model gets from a package.
+No API of these projects failed. In `--json` this is `state`: `complete`, `uncertain`, `cut`, `failed` or `missing`.
+
+  | project | commit | APIs | complete | not certain | cut | no method | seconds |
+  |---|---|---|---|---|---|---|---|
+  | [Akaunting](https://github.com/akaunting/akaunting) | `3ca1add` | 582 | 105 | 391 | 0 | 86 | 4 |
+  | [BookStack](https://github.com/BookStackApp/BookStack) | `173fd86` | 347 | 151 | 196 | 0 | 0 | 4 |
+  | [Crater](https://github.com/crater-invoice/crater) | `05d5ce2` | 244 | 98 | 128 | 0 | 18 | 2 |
+  | [Firefly III](https://github.com/firefly-iii/firefly-iii) | `0c0fd18` | 646 | 372 | 232 | 36 | 6 | 36 |
+  | [Invoice Ninja](https://github.com/invoiceninja/invoiceninja) | `40a67c4` | 671 | 130 | 427 | 112 | 2 | 323 |
+  | [Koel](https://github.com/koel/koel) | `4f8753e` | 307 | 37 | 245 | 0 | 25 | 3 |
+  | [Monica](https://github.com/monicahq/monica) | `62f5d4c` | 1179 | 786 | 393 | 0 | 0 | 10 |
+  | [Pixelfed](https://github.com/pixelfed/pixelfed) | `b8ed3fe` | 1306 | 371 | 928 | 7 | 0 | 36 |
+  | [Snipe-IT](https://github.com/grokability/snipe-it) | `4e27cce` | 763 | 297 | 457 | 0 | 9 | 18 |
+  | [Solidtime](https://github.com/solidtime-io/solidtime) | `b4ee40a` | 116 | 92 | 24 | 0 | 0 | 1 |
+
+  Measured on two cores of an Intel Xeon. Invoice Ninja needs about 3.4 GB of memory, the others at most 1.2 GB. Most of
+  what is not certain has its answer outside the project: relations that can lead to any table, and methods that a model
+  gets from a package.
 
 APIs were picked at random, and their tables were compared with the code of the controller and of the classes that it
 calls. That comparison is the work of an AI assistant reading the code, not of the authors of these projects. In very
 large APIs only the main tables were compared, not every column.
 
-  | sample | APIs | incomplete | of those, without any *Not certain* |
-  |---|---|---|---|
-  | First | 50 | 14 | 6 |
-  | Second, after fixing the first | 30 others | 4 | 3 |
-  | Third, only APIs without *Not certain* | 20 others | 2 | 2 |
+  | projects | sample | APIs | incomplete | of those, without any *Not certain* |
+  |---|---|---|---|---|
+  | Koel, Monica, BookStack, Crater, Firefly III | First | 50 | 14 | 6 |
+  | | Second, after fixing the first | 30 others | 4 | 3 |
+  | | Third, only APIs without *Not certain* | 20 others | 2 | 2 |
+  | Akaunting, Pixelfed, Snipe-IT, Solidtime | Only APIs without *Not certain* | 32 | 7 | 7 |
+  | | Again, after fixing those | 32 | 1 | 1 |
+  | Firefly III, Invoice Ninja | Only APIs without *Not certain* | 16 | 2 | 2 |
 
 Each cause was fixed and has a test, apart from one map that says *Not certain*: `getCoverArt` of Koel, where the class of
-a model is worked out from the name of another class. Since every sample still found something, expect that a few maps in
-other projects are incomplete without saying so.
+a model is worked out from the name of another class. A few APIs were drawn in two samples. Since every sample still
+found something, expect that a few maps in other projects are incomplete without saying so.
 
 ## Privacy
 

@@ -137,6 +137,14 @@ test("models that find themselves by the address", () => {
   assert.equal(of("public function resolveRouteBindingQuery($query, $value, $field = null) { return $query->where('views', $value); }"), "posts r:views");
 });
 
+test("who is logged in, for each guard", () => {
+  const { apis } = project({
+    "config/auth.php": "return ['defaults' => ['guard' => env('AUTH_GUARD', 'web')], 'guards' => ['web' => ['driver' => 'session', 'provider' => 'users'], 'reader' => ['provider' => 'readers']], 'providers' => ['users' => ['model' => env('AUTH_MODEL', \\App\\Models\\User::class)], 'readers' => ['model' => \\App\\Models\\Country::class]]];",
+    [`${C}X.php`]: "class X { public function a() { return auth()->user()->name; } public function b() { return auth()->guard('reader')->user()->name . auth('web')->user()->email; } public function c(\\Illuminate\\Http\\Request $request) { return $request->user('reader')->name; } }",
+    "routes/api.php": "foreach (['a', 'b', 'c'] as $m) { Route::get($m, [\\App\\Http\\Controllers\\X::class, $m]); } Route::get('d', [\\App\\Http\\Controllers\\X::class, 'a'])->middleware('auth:reader');" });
+  assert.deepEqual(apis.map((a) => `${a.uri} ${show(a)}`), ["/api/a users r:name", "/api/b countries r:name | users r:email", "/api/c countries r:name", "/api/d countries r:name"]);
+});
+
 test("a migration that goes through a list of tables", () => {
   const change = "Schema::table($t, function ($table) { $table->renameColumn('user_id', 'made_by'); });";
   for (const [list, more] of [["$this->names()", "private function names() { return ['posts', 'comments']; }"], ["$this->names", "private $names = ['posts', 'comments'];"]]) {

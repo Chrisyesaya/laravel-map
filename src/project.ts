@@ -56,7 +56,7 @@ export class Project {
     if (!existsSync(join(root, "routes")) || !existsSync(join(root, "composer.json"))) {
       throw new Error(`${root} is not a Laravel project: it needs composer.json and a routes folder.`);
     }
-    for (const place of ["app", "routes", "database/migrations", "bootstrap", "src", "Modules", "modules", ...this.autoloaded()]) {
+    for (const place of ["app", "routes", "database/migrations", "bootstrap", "src", "Modules", "modules", "config/auth.php", ...this.autoloaded()]) {
       const path = join(root, place);
       if (place.endsWith(".php")) { if (existsSync(path)) this.open(path, local(root, path)); } else this.walk(path);
     }

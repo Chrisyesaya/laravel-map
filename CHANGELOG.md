@@ -3,9 +3,26 @@
 ## 0.4.0
 
 Maps of 0.3.0 can miss tables without a warning, against what it promised. This was found by reading five open source
-projects: Koel, Monica, BookStack, Crater and Firefly III.
+projects, and then five more.
 
 ### Fixed
+
+Found in Akaunting, Invoice Ninja, Pixelfed, Snipe-IT and Solidtime. Each of these left out tables or columns in silence:
+
+- Lists that are spread into parameters, as in `$this->boot(...$arguments)`. In Akaunting this hid what 106 APIs change.
+- Models with a `resolveRouteBinding()` that asks `resolveRouteBindingQuery()`.
+- Logging in with `attempt()`, and links for a new password.
+- The user of another guard, as in `auth()->guard('customer')->user()`: it was always the model `User`. `config/auth.php` is
+  now read for this.
+- Collections of resources that name their resource in `$collects`, or by their own name.
+- One row of a list by its key, `$rows->get($id)`, and columns from `qualifyColumn()`.
+- Answers that are written while they are sent, with `StreamedResponse`.
+- Migrations that go through a list of tables in a method or a property.
+- Controllers whose namespace is in a property of the service provider: another controller with the same name was shown.
+- A function that is handed to a package, and uses a table only through another method.
+- Invoice Ninja and Pixelfed could not be read to the end. They now take 5 minutes and 36 seconds.
+
+Found in Koel, Monica, BookStack, Crater and Firefly III:
 
 - `parent::save()`, `parent::delete()`, `parent::query()` and others in a model were left out in silence.
 - Routes written as `['uses' => 'PostController@index', 'as' => 'posts']`, and groups with a whole namespace: the
@@ -26,6 +43,9 @@ projects: Koel, Monica, BookStack, Crater and Firefly III.
 
 ### Added
 
+- `state` for each API in `--json`: `complete`, `uncertain`, `cut`, `failed` or `missing`.
+- `--no-steps` for a small JSON with only tables, columns and doubts.
+- A terminal shows how many APIs are done.
 - Followed: `scopes()`, `wherePivot()`, `whereHasMorph()` with types, properties of a builder, and all classes behind an
   interface that is bound to none.
 - One API is followed for 5000 calls. After that it says that it was cut.

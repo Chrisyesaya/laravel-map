@@ -7,6 +7,8 @@ import type { Step } from "./flow.ts";
 
 export interface Api { id: string; method: string; uri: string; handler: string; file: string; line: number; /** The method that answers. */ target: { file: string; line: number } | null; middleware: string[]; steps: Step[];
   tables: { name: string; read: string[]; write: string[]; sent: string[]; actions: string[]; middleware: boolean }[];
+  /** How far this API could be followed. "cut": it makes more calls than are followed. "failed": this tool broke off.
+   * "missing": its method or controller does not exist. Everything else that is not known makes it "uncertain". */ state: "complete" | "uncertain" | "cut" | "failed" | "missing";
   /** Places in the code of this API that are not certain. */ unsure: number; /** The same for its middleware and the constructor of its controller, which many APIs share. */ unsureBefore: number }
 export interface Result { project: string; apis: Api[]; problems: Problem[];
   /** Code that uses tables, but that no API leads to. */ unreached: { name: string; file: string; line: number }[];
@@ -33,16 +35,18 @@ export function analyze(root: string, name: string, remember = true, /** Called 
     apis: routes.routes.map((route, i) => {
       progress(i, routes.routes.length);
       const { handler } = route;
-      let flow;
+      let flow, failed = false;
       try { flow = tracer.trace(route); } catch (error) { // one strange API must not hide the others
-        flow = { guards: 0, tables: new Map(), middleware: new Map(), steps: [{ kind: "unsure" as const, text: `This API could not be followed: ${(error as Error).message}`, file: route.file.path, line: route.line }] };
+        failed = true;
+        flow = { cut: false, guards: 0, tables: new Map(), middleware: new Map(), steps: [{ kind: "unsure" as const, text: `This API could not be followed: ${(error as Error).message}`, file: route.file.path, line: route.line }] };
       }
       const before = doubts(flow.steps.slice(0, flow.guards));
       for (const [key, { text, file, line }] of before) { const one = known.get(key); if (one) one.apis++; else { const made = { text, file, line, apis: 1 }; known.set(key, made); guards.push(made); } }
+      const unsure = doubts(flow.steps.slice(flow.guards)).size;
       const method = handler.kind === "method" ? project.method(handler.klass, handler.method) : null;
       return { target: method ? { file: method.owner.file.path, line: method.node.loc.start.line } : null, id: `${route.method} ${route.uri}`, method: route.method, uri: route.uri, middleware: route.middleware, file: route.file.path, line: route.line,
         handler: handler.kind === "method" ? `${handler.klass.split("\\").at(-1)}@${handler.method}` : handler.kind === "closure" ? "closure" : handler.text,
-        steps: flow.steps, unsure: doubts(flow.steps.slice(flow.guards)).size, unsureBefore: before.size,
+        steps: flow.steps, state: failed ? "failed" : flow.cut ? "cut" : unsure ? "uncertain" : handler.kind === "method" && !method ? "missing" : "complete", unsure, unsureBefore: before.size,
         tables: [...[...flow.tables].map((t) => [...t, false] as const), ...[...flow.middleware].map((t) => [...t, true] as const)].map(([table, u, middleware]) => ({ name: table, middleware, read: [...u.read].sort(), write: [...u.write].sort(), sent: [...u.sent].sort(), actions: [...u.actions] })) };
     }),
     tables: [...schema.tables.values()].map((t) => ({ name: t.name, model: owner.get(t.name) ?? null, inferred: Boolean(t.inferred), place: [t.connection, t.path].filter(Boolean).join(" · "), columns: [...t.columns.values()] })),

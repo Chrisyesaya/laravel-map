@@ -26,7 +26,7 @@ export interface Step {
   steps?: Step[];
 }
 export interface Usage { read: Set<string>; write: Set<string>; sent: Set<string>; actions: Set<string> }
-export interface Flow { steps: Step[]; /** How many of the first steps run before the method: middleware, and the constructor of the controller. */ guards: number; tables: Map<string, Usage>; /** Tables that only the middleware uses. */ middleware: Map<string, Usage> }
+export interface Flow { steps: Step[]; /** It makes more calls than are followed. */ cut: boolean; /** How many of the first steps run before the method: middleware, and the constructor of the controller. */ guards: number; tables: Map<string, Usage>; /** Tables that only the middleware uses. */ middleware: Map<string, Usage> }
 
 /** Relations that are already loaded, with the columns when only some were asked for. */
 type Loaded = Map<string, { only: string[] | null; loaded: Loaded }>;
@@ -333,6 +333,8 @@ export class Tracer {
     };
     if (route.stack && !route.middleware.includes(route.stack)) for (const one of [...(this.groups.get(route.stack)?.first ?? []), ...(this.groups.get(route.stack)?.last ?? [])]) include(one);
     for (const written of [...route.middleware, ...this.ofController(route)]) include(written);
+    const named = list.map((l) => /^auth(?:enticate)?:([\w-]+)/i.exec(l.label)?.[1]).find((g) => g && (this.guards ??= this.readGuards()).get(g));
+    this.acting = named && this.guards!.get(named) !== this.guards!.get("") ? named : ""; // the usual one needs no name
     const plain: string[] = [];
     for (const { klass, label } of list) {
       const found = this.project.method(klass, "handle");
@@ -358,7 +360,7 @@ export class Tracer {
 
   /** What a middleware does. That is the same for every API, so it is followed once, and has its own number of calls. */
   private guard(klass: string, found: { owner: Klass; node: Node }): Known {
-    const known = this.guarded.get(klass);
+    const known = this.guarded.get(`${this.acting}|${klass}`);
     if (known) return known;
     const { usage, waiting, ran, statics, state, wrote } = this;
     Object.assign(this, { usage: new Map(), waiting: new Map(), ran: new Set(), statics: new Map(), state: "", wrote: new Map(), calls: 0, latest: new Map(), short: false, cut: Infinity });
@@ -372,12 +374,13 @@ export class Tracer {
       if (this.short) this.step({ kind: "unsure", text: CUT }, found.owner.file, found.node.loc.start.line);
     }).filter((s) => s.kind !== "respond"); // the last answer is that of the API
     const result: Known = { steps, usage: this.usage, result: OTHER, waiting: this.waiting, ran: this.ran };
-    this.guarded.set(klass, result);
+    this.guarded.set(`${this.acting}|${klass}`, result);
     Object.assign(this, { usage, waiting, ran, statics, state, wrote, calls: 0, latest: new Map(), short: false, cut: Infinity });
     return result;
   }
 
   trace(route: Route): Flow {
+    this.acting = "";
     this.steps = [];
     this.usage = new Map();
     this.stack = [];
@@ -413,7 +416,7 @@ export class Tracer {
     } else this.step({ kind: "unsure", text: `The handler is not written out: ${handler.text}` }, route.file, route.line);
     if (this.short) this.step({ kind: "unsure", text: CUT }, route.file, route.line);
     for (const [, { file, line }] of this.waiting) this.step({ kind: "unsure", text: "This function is handed on, and may use a table. What runs it is not in the project" }, file, line);
-    return { steps: this.steps, guards, tables: this.usage, middleware: new Map([...before].filter(([name]) => !this.usage.has(name))) };
+    return { steps: this.steps, cut: this.short, guards, tables: this.usage, middleware: new Map([...before].filter(([name]) => !this.usage.has(name))) };
   }
 
   // -- noting ----------------------------------------------------------------
@@ -1471,7 +1474,7 @@ export class Tracer {
     if (name === "tap") { const value = this.eval(given[0], scope); if (given[1]) this.closure(given[1], scope, [value]); return value; }
     if (["with", "optional", "value", "iterator_to_array", "array_values", "array_filter", "array_unique", "array_reverse"].includes(name) && given.length === 1) { const f = this.callable(given[0], scope); return f ? this.invoke(f, [], scope, node) : this.eval(given[0], scope); }
     if (name === "collect") { const held = this.eval(given[0], scope); return this.each(held, (one) => (one.is === "other" ? { is: "array", keys: null, items: new Map(), each: one } : one)); }
-    if (name === "auth") return { is: "class", klass: "Auth" };
+    if (name === "auth") return this.guardOf(given[0], scope);
     if (name === "array_merge" || name === "compact") {
       if (name === "compact") return { is: "array", keys: given.flatMap(strings), items: new Map() };
       const lists = given.map((a) => this.eval(a, scope));
@@ -1572,7 +1575,7 @@ export class Tracer {
     if ((last === "Auth" || last === "Password") && LOGIN.test(name)) return this.login(name, given, scope, node);
     if (last === "Password" && name === "broker") return { is: "class", klass: "Password" };
     if (last === "Auth" && name === "user") return this.user();
-    if (last === "Auth" && name === "guard") return { is: "class", klass };
+    if (last === "Auth" && name === "guard") return this.guardOf(given[0], scope);
     if (last === "Pipeline") return this.pipeline({ is: "object", klass, props: new Map() }, name, given, scope, node);
     if (last === "Mail" && /^(to|cc|bcc|mailer|locale)$/.test(name)) { given.forEach((a) => this.eval(a, scope)); return { is: "class", klass }; }
     if (last === "Mail" || last === "Notification") return this.mail(node, scope, given);
@@ -1682,7 +1685,7 @@ export class Tracer {
   private follow(found: { owner: Klass; node: Node }, self: Value | null, values: Value[], scope: Scope, node: Node): Value {
     let result: Value = OTHER, steps: Step[];
     const alone = self !== null && self.is !== "query" && this.alone(found.node), print = () => [alone ? `of ${"klass" in self ? self.klass : self.is === "model" ? self.model.klass.name : self.is}` : fingerprint(self ?? NOTHING), ...values.map((v) => fingerprint(v))], before = this.remember ? print() : [null];
-    const key = before.includes(null) ? null : digest(`${found.owner.name || found.owner.file.path}::${text(found.node.name)}:${found.node.loc.start.line} ${this.sending} ${this.state} ${before.join("\u0002")}`), again = this.calls >= CALLS ? this.latest.get(found.node) : undefined;
+    const key = before.includes(null) ? null : digest(`${found.owner.name || found.owner.file.path}::${text(found.node.name)}:${found.node.loc.start.line} ${this.sending} ${this.acting} ${this.state} ${before.join("\u0002")}`), again = this.calls >= CALLS ? this.latest.get(found.node) : undefined;
     const known = (key === null ? undefined : this.memory.get(key)) ?? again;
     if (known && known === again) { this.short = true; this.cut = -1; }
     if (known) {
@@ -1725,9 +1728,15 @@ export class Tracer {
     return result;
   }
 
+  /** Auth, or one guard of it, which is written "contact@\\Auth". */
+  private guardOf(name: Node | undefined, scope: Scope): Value {
+    const [guard] = name ? texts(this.eval(name, scope)) : [];
+    return { is: "class", klass: guard ? `${guard}@\\Auth` : "Auth" };
+  }
+
   /** What Laravel does itself when somebody logs in or asks for a new password. */
-  private login(name: string, given: Node[], scope: Scope, node: Node): Value {
-    const values = given.map((a) => (this.callable(a, scope) ? OTHER : this.eval(a, scope))), user = this.user(), [first] = values;
+  private login(name: string, given: Node[], scope: Scope, node: Node, guard?: string): Value {
+    const values = given.map((a) => (this.callable(a, scope) ? OTHER : this.eval(a, scope))), user = this.user(guard), [first] = values;
     if (user.is !== "model") { this.unsure(`${name}() looks for a user, and there is no model User`, scope, node); return OTHER; }
     const { model } = user, columns = this.tables.get(model.table)?.columns, keys = first?.is === "array" && first.keys?.length ? first.keys.filter((k) => k !== "password" && k !== "password_confirmation" && k !== "token") : ["email"];
     if (/UsingId$/.test(name)) { this.data("read", model.table, "Find the user, and log in", [model.key], [], scope, node); return user; }
@@ -1742,8 +1751,26 @@ export class Tracer {
     return OTHER;
   }
 
-  private user(): Value {
-    const model = [...this.models.values()].find((m) => m.klass.short === "User");
+  /** The guard that a middleware such as auth:contact chose, for this API. */
+  private acting = "";
+  /** The model of each guard, as config/auth.php says it. */
+  private guards: Map<string, Model | undefined> | null = null;
+  private readGuards(): Map<string, Model | undefined> {
+    const result = new Map<string, Model | undefined>(), file = this.project.files.find((f) => f.path === "config/auth.php"), all = file ? [...walk(file.tree)] : [];
+    const part = (list: Node, key: string): Node => (list?.kind === "array" ? list.items.find((i: Node) => i?.key?.value === key)?.value : undefined);
+    const top = all.find((n) => n.kind === "return")?.expr, name = (n: Node): string => [...walk(n)].filter((x) => isString(x)).at(-1)?.value ?? ""; // env("AUTH_GUARD", "web")
+    for (const guard of part(top, "guards")?.items ?? []) {
+      const model = part(part(part(top, "providers"), name(part(guard?.value, "provider") ?? {})), "model"), found = model && [...walk(model)].find((n) => n.kind === "staticlookup");
+      if (isString(guard?.key)) result.set(guard.key.value, this.models.get(found ? this.project.resolve(file!, found.what) : name(model ?? {})));
+    }
+    result.set("", result.get(name(part(part(top, "defaults"), "guard") ?? {})));
+    return result;
+  }
+
+  /** Who is logged in: the model of the guard that is named, or of the one that this API uses. */
+  private user(guard = this.acting): Value {
+    this.guards ??= this.readGuards();
+    const model = this.guards.get(guard) ?? this.guards.get("") ?? [...this.models.values()].find((m) => m.klass.short === "User");
     return model ? one(model) : OTHER;
   }
 
@@ -1761,9 +1788,9 @@ export class Tracer {
     if ((owner.is === "function" || owner.is === "method" || owner.is === "object") && name === "__invoke") return this.invoke(owner, given.map((a) => this.eval(a, scope)), scope, node);
     if (owner.is === "connection") return this.db(name, given, node, scope, owner.name);
     if (owner.is === "class" && short(owner.klass) === "Http") return this.http(owner, name, given, scope, node);
-    if (owner.is === "class" && /^(Auth|Password)$/.test(short(owner.klass)) && LOGIN.test(name)) return this.login(name, given, scope, node);
-    if (owner.is === "class" && short(owner.klass) === "Auth" && name === "user") return this.user();
-    if (owner.is === "class" && short(owner.klass) === "Auth" && name === "guard") return owner;
+    if (owner.is === "class" && /^(Auth|Password)$/.test(short(owner.klass)) && LOGIN.test(name)) return this.login(name, given, scope, node, owner.klass.includes("@") ? owner.klass.split("@")[0] : undefined);
+    if (owner.is === "class" && short(owner.klass) === "Auth" && name === "user") return this.user(owner.klass.includes("@") ? owner.klass.split("@")[0] : undefined);
+    if (owner.is === "class" && short(owner.klass) === "Auth" && name === "guard") return this.guardOf(given[0], scope);
     if (owner.is === "class" && short(owner.klass) === "Mail") {
       if (/^(send|sendNow|queue|later)$/.test(name)) return this.mail(node, scope, given);
       given.forEach((a) => this.eval(a, scope));
@@ -1781,7 +1808,7 @@ export class Tracer {
       if (name === "route" && given.length) return UNKNOWN;
       const own = owner.klass ? this.project.method(owner.klass, name) : null;
       if (own) return this.inline(own, owner, node.arguments, scope, node);
-      if (name === "user") return this.user();
+      if (name === "user") return this.user(given[0] ? texts(this.eval(given[0], scope))[0] : undefined);
       if (/^validate(WithBag)?$/.test(name) && given.length) return { is: "array", keys: this.anyRules(given[name === "validate" ? 0 : 1], scope, node), items: new Map() };
       if (name === "validated" || name === "safe") return { is: "array", keys: owner.rules, items: new Map() };
       if (name === "only") return { is: "array", keys: given.flatMap(strings), items: new Map() };
