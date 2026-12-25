@@ -3,6 +3,7 @@ import { basename, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { analyze } from "./analyze.ts";
 import { page } from "./page.ts";
+import type { Step } from "./flow.ts";
 
 const USAGE = `Usage: node src/cli.ts LARAVEL_FOLDER [options]
 
@@ -11,6 +12,17 @@ const USAGE = `Usage: node src/cli.ts LARAVEL_FOLDER [options]
   --links          let file names open in VS Code; this writes the full path of the folder into the page
   --json           print the result as JSON instead of writing a page
   --help, -h       show this text`;
+
+/** The steps of a helper that one API calls many times are written once. Without this, one API of a large project can
+ * be hundreds of megabytes. */
+function once(steps: Step[], seen = new Set<Step>()): Step[] {
+  return steps.map((s) => {
+    if (!s.steps?.length) return s;
+    if (seen.has(s)) return { ...s, steps: [], repeated: true };
+    seen.add(s);
+    return { ...s, steps: once(s.steps, seen) };
+  });
+}
 
 function run(): number {
   let given;
@@ -27,12 +39,19 @@ function run(): number {
   if (!statSync(root, { throwIfNoEntry: false })?.isDirectory()) { console.error(`${root} is not a folder.`); return 1; }
   try {
     const result = analyze(root, values.name ?? basename(root));
-    if (values.json) { process.stdout.write(`${JSON.stringify(result, null, 2)}\n`); return 0; }
+    if (values.json) { // one API on each line, since everything together can be more than a text may hold
+      const { apis, ...rest } = result;
+      process.stdout.write(`${JSON.stringify(rest, null, 2).slice(0, -2)},\n  "apis": [`);
+      apis.forEach((a, i) => process.stdout.write(`${i ? "," : ""}\n    ${JSON.stringify({ ...a, steps: once(a.steps) })}`));
+      process.stdout.write("\n  ]\n}\n");
+      return 0;
+    }
     writeFileSync(values.out, page(result, values.links ? root.replaceAll("\\", "/") : null));
     const unsure = result.apis.filter((a) => a.unsure).length;
     console.log(`${result.apis.length} APIs, ${result.tables.length} tables. ${unsure} APIs have a part that is not certain. ${result.problems.length} problems while reading.`);
     for (const p of result.problems.slice(0, 10)) console.log(`  ${p.file}:${p.line} ${p.text}`);
     if (result.problems.length > 10) console.log(`  and ${result.problems.length - 10} more, listed in the page`);
+    if (result.guards.length) console.log(`${result.guards.length} ${result.guards.length === 1 ? "place" : "places"} in middleware or a constructor ${result.guards.length === 1 ? "is" : "are"} not certain. The page lists them once, apart from the APIs.`);
     const left = result.unreached.length;
     if (left) console.log(`${left} ${left === 1 ? "method uses" : "methods use"} tables, but no API leads there. The page lists them.`);
     console.log(`Open ${resolve(values.out)}`);

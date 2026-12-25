@@ -1,5 +1,43 @@
 # Changelog
 
+## 0.4.0
+
+Maps of 0.3.0 can miss tables without a warning, against what it promised. This was found by reading five open source
+projects: Koel, Monica, BookStack, Crater and Firefly III.
+
+### Fixed
+
+- `parent::save()`, `parent::delete()`, `parent::query()` and others in a model were left out in silence.
+- Routes written as `['uses' => 'PostController@index', 'as' => 'posts']`, and groups with a whole namespace: the
+  controller was not found, so that the API was empty.
+- A project could fill the memory until reading stopped, since columns in a sum were noted twice each time.
+- Transformers of League Fractal, `items()` of a page of results, jobs sent through a facade of the project, relations
+  through an interface, scopes that a builder adds when it is made, and columns that a method names.
+- Scopes that end the query, as in `return $query->paginate($limit)`: the columns of the answer were missing.
+- Tables that a scope joins, when a relation is loaded.
+- Resources that name their row in the constructor, and a user that is asked for by the contract `Authenticatable`.
+- `markEmailAsVerified()` changes a column.
+- Methods that a package adds to a model, such as `hasRole()` and `getFirstMedia()`, were left out without a word. They now
+  say *Not certain*.
+- Doubts and tables in constructors were counted, but no step showed them.
+- `$a instanceof ($b->type())` and `clone (...)` around anything but a variable: the whole file could not be read.
+- A file of routes that writes the prefix `api` itself got it twice.
+- `--json` stopped with *Invalid string length* for large projects.
+
+### Added
+
+- Followed: `scopes()`, `wherePivot()`, `whereHasMorph()` with types, properties of a builder, and all classes behind an
+  interface that is bound to none.
+- One API is followed for 5000 calls. After that it says that it was cut.
+- *Note*: something is odd, but no table can be missing because of it, such as a column that no table has.
+
+### Changed
+
+- Places in middleware and in constructors of controllers that are not certain are listed once, and no longer counted for
+  every API behind them. In `--json` they are `guards`, and `unsureBefore` is their number for one API.
+- `--json` writes one API on each line, and the steps of a repeated helper once.
+- An interface with several classes and no binding lists the tables of all of them, instead of only *Not certain*.
+
 ## 0.3.0
 
 No tool can know everything about a program without running it. This version is about never being wrong in silence:

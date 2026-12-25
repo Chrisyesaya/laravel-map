@@ -15,6 +15,26 @@ const parser = new phpParser.Engine({
   ast: { withPositions: true, withSource: true },
 } as object);
 
+/** Two places where the parser knows less than PHP 8: "$a instanceof ($b->type())", and "clone (...)" around anything
+ * but a variable. Without this, the whole file would be left out. */
+const grammar = (parser as unknown as { parser: Node }).parser;
+const className = grammar.read_class_name_reference, item = grammar.read_expr_item;
+grammar.read_class_name_reference = function (this: Node, ...given: unknown[]) {
+  if (this.token !== "(") return className.apply(this, given);
+  const name = this.next().read_expr();
+  if (this.expect(")")) this.next();
+  return name;
+};
+grammar.read_expr_item = function (this: Node, ...given: unknown[]) {
+  if (this.token !== this.tok.T_CLONE) return item.apply(this, given);
+  const node = this.node("clone");
+  if (this.next().token !== "(") return node(this.handleDereferencable(this.read_variable(false, false)), null);
+  const what = this.next().read_expr(), changed = this.token === "," && this.next().token !== ")" ? this.read_expr() : null;
+  if (this.token === ",") this.next();
+  if (this.expect(")")) this.next();
+  return node(changed ? what : this.handleDereferencable(what), changed);
+};
+
 const SKIP = new Set(["vendor", "node_modules", "storage", ".git", "public", "bootstrap/cache"]);
 
 export function text(name: Node): string {
@@ -204,6 +224,11 @@ export class Project {
     }
     this.methods.set(key, found);
     return found;
+  }
+
+  /** Whether a class says "public $name" itself. */
+  declares(name: string, property: string): boolean {
+    return this.ancestry(name).flatMap((k) => [k, ...this.traits(k)]).some((klass) => klass.node.body.some((n: Node) => n.kind === "propertystatement" && n.properties.some((p: Node) => text(p.name) === property)));
   }
 
   /** The value of a property with a default, such as $table or $fillable. */

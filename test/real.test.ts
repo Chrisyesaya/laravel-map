@@ -1,0 +1,155 @@
+// Ways to write code that were found in five open source projects: Koel, Monica, BookStack, Crater and Firefly III.
+// The code here is written anew, as small as possible. The expected answers were worked out from the PHP.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { api, flat, project, show } from "./build.ts";
+
+const C = "app/Http/Controllers/", E = "use Illuminate\\Database\\Eloquent\\Model; ";
+const cases: [name: string, body: string, expected: string, files?: Record<string, string>, members?: string][] = [
+  ["parent::query() in a query() of the model", "return Post::query()->where('status', 1)->count();", "posts r:status,title",
+    { "app/Models/Post.php": `${E}class Post extends Model { public static function query() { return parent::query()->where('title', 'x'); } }` }],
+  ["parent::save() in a save() of the model", "$p = Post::find(1); $p->title = 'x'; $p->save(); return 1;", "logs w:message | posts r:id w:title",
+    { "app/Models/Post.php": `${E}class Post extends Model { protected $guarded = []; public function save(array $options = []) { Log::create(['message' => 'x']); return parent::save($options); } }` }],
+  ["parent::delete() in a delete() of the model", "Post::find(1)->delete(); return 1;", "comments r:post_id d | posts r:id d",
+    { "app/Models/Post.php": `${E}class Post extends Model { public function comments() { return $this->hasMany(Comment::class); } public function delete() { $this->comments()->delete(); return parent::delete(); } }` }],
+  ["parent::toArray() in a toArray() of the model", "return Post::find(1)->toArray();", "posts r:id",
+    { "app/Models/Post.php": `${E}class Post extends Model { public function toArray() { return parent::toArray() + ['a' => 1]; } }` }],
+  ["parent::toArray() in a resource", "return new R(Post::find(1));", "posts r:id", { [`${C}R.php`]: "class R extends \\Illuminate\\Http\\Resources\\Json\\JsonResource { public function toArray($r) { return parent::toArray($r); } }" }],
+  ["parent::get() in a builder of the project", "return Post::query()->live();", "posts r:status",
+    { "app/Models/Post.php": `${E}class Post extends Model { public function newEloquentBuilder($q) { return new PostBuilder($q); } }`, "app/Models/PostBuilder.php": "class PostBuilder extends \\Illuminate\\Database\\Eloquent\\Builder { public function live() { return parent::where('status', 1)->get(); } }" }],
+  ["a value that is partly unknown, with a type", "return $this->who()->posts()->count();", "posts r:user_id | users", {}, "private function who(): User { return cache('x') ?: User::first(); }"],
+  ["a query whose type is a builder of the project", "return $this->live(Post::query())->count();", "posts r:status",
+    { "app/Models/Post.php": `${E}class Post extends Model { public function newEloquentBuilder($q) { return new PostBuilder($q); } }`, "app/Models/PostBuilder.php": "class PostBuilder extends \\Illuminate\\Database\\Eloquent\\Builder { public function live(): self { return $this->where('status', 1); } }" },
+    "private function live(\\App\\Models\\PostBuilder $q) { return $q->live()->whereNull('status'); }"],
+  ["a function that only names the builder it returns", "return $this->some()->whereNull('status')->firstWhere('title', 1);", "posts r:status,title | ?",
+    { "app/Models/Post.php": `${E}class Post extends Model { public function newEloquentBuilder($q) { return new PostBuilder($q); } }`, "app/Models/PostBuilder.php": "class PostBuilder extends \\Illuminate\\Database\\Eloquent\\Builder { }" },
+    "private function some(): \\App\\Models\\PostBuilder { return $this->other($this->thing); }"],
+  ["an interface with two classes in the project", "return $this->stats->total();", "comments | posts",
+    { [`${C}Stats.php`]: "interface Stats { public function total(); }", [`${C}A.php`]: "class A implements Stats { public function total() { return Post::count(); } }", [`${C}B.php`]: "class B implements Stats { public function total() { return Comment::count(); } }" },
+    "public function __construct(private Stats $stats) {}"],
+  ["a relation through an interface of models", "return $this->go(cache('x'));", "comments r:post_id w:body,post_id d", { "app/Models/Talked.php": "interface Talked { public function comments(); }",
+    "app/Models/Post.php": `${E}class Post extends Model implements Talked { public function comments() { return $this->hasMany(Comment::class); } }`, "app/Models/Extra.php": `${E}class Extra extends Model implements Talked { public function comments() { return $this->hasMany(Comment::class, 'post_id'); } }` },
+    "private function go(\\App\\Models\\Talked $t) { $t->comments()->delete(); return $t->comments()->create(['body' => 1]); }"],
+  ["an interface with a class that is not complete", "return $this->stats->total();", "posts | ?",
+    { [`${C}Stats.php`]: "interface Stats { public function total(); }", [`${C}A.php`]: "class A implements Stats { public function total() { return Post::count(); } }", [`${C}B.php`]: "class B extends \\Vendor\\Base implements Stats { }" },
+    "public function __construct(private Stats $stats) {}"],
+  ["reflection that only looks", "$r = new \\ReflectionClass($this->box()); return $r->getShortName();", "", { [`${C}Box.php`]: "class Box { public function go() { return Post::count(); } }" }, "private function box() { return new Box; }"],
+  ["reflection that makes an object", "$r = new \\ReflectionClass(new Box); return $r->newInstance();", "?", { [`${C}Box.php`]: "class Box { public function go() { return Post::count(); } }" }],
+  ["a column that is in no migration", "return Post::find(1)->nothing;", "posts r:id"],
+  ["a name that a trait of a package may add", "return Post::find(1)->roles;", "posts r:id | ?", { "app/Models/Post.php": `${E}class Post extends Model { use \\Vendor\\HasRoles; }` }],
+  ["the notifications of a user", "return User::find(1)->notifications;", "users r:id | ?", { "app/Models/User.php": `${E}class User extends Model { use \\Illuminate\\Notifications\\Notifiable; }` }],
+  ["a column of the table between two others", "return Post::find(1)->tags()->pluck('tag_id');", "post_tag r:post_id,tag_id | posts r:id | tags r:id"],
+  ["instanceof with a class that is worked out", "$k = Post::class; return $request->x instanceof ($this->kind($k)) ? Comment::count() : 0;", "comments", {}, "private function kind($k) { return $k; }"],
+  ["clone of an expression", "$q = clone ($request->q ?? Post::where('title', 1)); return $q->count();", "posts r:title | ?"],
+  ["clone with other values", "$b = clone($this->box(), ['n' => Comment::count()]); return $b->go();", "comments | posts", { [`${C}Box.php`]: "class Box { public $n; public function go() { return Post::count(); } }" }, "private function box() { return new Box; }"],
+  // -- second round
+  ["a caught error of a package", "try { Post::count(); } catch (\\Vendor\\Failed $e) { return $e->getStatus(); } return 1;", "posts", { [`${C}Other.php`]: "class Other { public function getStatus() { return Comment::count(); } }" }],
+  ["the answer and the text of a resource", "$r = new R(Post::find(1)); $r->resolve(); return $r->response()->setStatusCode(201);", "posts r:id,title", { [`${C}R.php`]: "class R extends \\Illuminate\\Http\\Resources\\Json\\JsonResource { public function toArray($r) { return ['t' => $this->title]; } }" }],
+  ["whenHas() in a resource", "return new R(Post::find(1));", "comments | posts r:id,title", { [`${C}R.php`]: "class R extends \\Illuminate\\Http\\Resources\\Json\\JsonResource { public function toArray($r) { return ['t' => $this->whenHas('title', fn () => Comment::count())]; } }" }],
+  ["scopes() by name", "return Post::query()->scopes('published')->scopes(['live', 'by' => [1]])->count();", "posts r:status,user_id,views",
+    { "app/Models/Post.php": `${E}class Post extends Model { public function scopePublished($q) { $q->where('status', 1); } public function scopeLive($q) { $q->where('views', 1); } public function scopeBy($q, $u) { $q->where('user_id', $u); } }` }],
+  ["scopes() by a name that is not known", "return Post::query()->scopes($request->s)->count();", "posts | ?"],
+  ["whereBelongsTo with a property of a builder", "return Post::query()->mine()->count();", "posts r:user_id",
+    { "app/Models/Post.php": `${E}class Post extends Model { public function user() { return $this->belongsTo(User::class); } public function newEloquentBuilder($q) { return new PostBuilder($q); } }`, "app/Models/PostBuilder.php": "class PostBuilder extends \\Illuminate\\Database\\Eloquent\\Builder { protected ?User $user = null; public function mine(): self { return $this->whereBelongsTo($this->user); } }" }],
+  ["a join with a name made from the model", "return Post::query()->rated()->count();", "comments r:body,post_id | posts r:id",
+    { "app/Models/Post.php": `${E}class Post extends Model { public function newEloquentBuilder($q) { return new PostBuilder($q); } }`, "app/Models/PostBuilder.php": "class PostBuilder extends \\Illuminate\\Database\\Eloquent\\Builder { public function rated(): self { $a = $this->model->getMorphClass() . '_c'; return $this->join(\"comments as $a\", fn ($j) => $j->on(\"$a.post_id\", $this->model->getQualifiedKeyName())->where(\"$a.body\", 1)); } }" }],
+  ["a column that a method names", "return Post::orderBy($this->by())->where($this->by(), 1)->count();", "posts r:title", {}, "private function by() { return 'title'; }"],
+  ["wherePivot and its relatives", "return Post::find(1)->tags()->wherePivot('tag_id', 1)->orderByPivot('post_id')->count();", "post_tag r:post_id,tag_id | posts r:id | tags r:id"],
+  ["whereHasMorph with types", "return Image::whereHasMorph('imageable', [Post::class], fn ($q) => $q->where('title', 1))->count();", "images r:imageable_id,imageable_type | posts r:id,title"],
+  ["whereHasMorph with every type", "return Image::whereHasMorph('imageable', '*')->count();", "images r:imageable_id,imageable_type | ?"],
+  ["getCountForPagination", "return Post::where('title', 1)->toBase()->getCountForPagination();", "posts r:title"],
+  ["a property that the class of the model declares", "$p = Post::find(1); return $p->quiet;", "posts r:id", { "app/Models/Post.php": `${E}class Post extends Model { public bool $quiet = false; }` }],
+  ["a name that the project gives to a result", "return Post::selectRaw('count(*) as total')->first()->total + Post::find(1)->total;", "posts r:id", { "app/Models/Post.php": `${E}class Post extends Model { use \\Vendor\\HasRoles; }` }],
+  ["a parameter that is a collection", "return $this->go(cache('x'));", "", {}, "private function go(\\Illuminate\\Support\\Collection $list) { return $list->map(fn ($x) => 1)->all(); }"],
+  ["rows of a parameter that is a collection", "return $this->go(cache('x'));", "?", {}, "private function go(\\Illuminate\\Support\\Collection $list) { foreach ($list as $x) { $x->delete(); } }"],
+  ["load() on a parameter that is a collection", "return $this->go(cache('x'));", "?", {}, "private function go(\\Illuminate\\Database\\Eloquent\\Collection $list) { return $list->load('user'); }"],
+  ["a facade with a name from a list of singletons", "Stats::total(); return 1;", "posts", { [`${C}Stats.php`]: "class Stats extends \\Illuminate\\Support\\Facades\\Facade { protected static function getFacadeAccessor() { return 'stats'; } }", [`${C}Real.php`]: "class Real { public function total() { return Post::count(); } }",
+    "app/Providers/P.php": "class P { public array $singletons = ['stats' => \\App\\Http\\Controllers\\Real::class]; }" }],
+  ["a disk by its type", "$this->disk()->delete('x'); return 1;", "", {}, "private function disk(): \\Illuminate\\Contracts\\Filesystem\\Filesystem { return app('x')->disk('y'); }"],
+  ["objects that are only stored in the cache", "\\Illuminate\\Support\\Facades\\Cache::forever('x', new Box); return 1;", "", { [`${C}Box.php`]: "class Box { public function go() { return Post::count(); } }" }],
+  ["a method that only another model has", "$m = $request->a ? Post::find(1) : Tag::find(1); return $m->label();", "logs | posts r:id | tags r:id", { "app/Models/Tag.php": `${E}class Tag extends Model { public function label() { return Log::count(); } }` }],
+  ["a method that only a class below the model has", "return Tag::find(1)->label();", "tags r:id | ?", { "app/Models/Tag.php": `${E}class Tag extends Model { }`, "app/Models/Label.php": "class Label extends Tag { public function label() { return Log::count(); } }" }],
+  ["the rows of a page of results", "$p = Post::paginate(); return collect($p->items())->map(fn ($x) => $x->title);", "posts r:title"],
+  ["a scope that the builder adds when it is made", "$p = Post::query()->find(1); return $p->body2;", "extras r:body2,post_id | posts r:id",
+    { "database/migrations/2025_01_01_000000_x.php": "return new class extends \\Illuminate\\Database\\Migrations\\Migration { public function up(): void { \\Illuminate\\Support\\Facades\\Schema::create('extras', function ($t) { $t->id(); $t->foreignId('post_id'); $t->text('body2'); }); } };",
+      "app/Models/Post.php": `${E}class Post extends Model { protected static string $builder = PostBuilder::class; }`, "app/Models/Extra.php": "class Extra implements \\Illuminate\\Database\\Eloquent\\Scope { public function apply($b, $m) { $b->leftJoin('extras', 'extras.post_id', '=', 'posts.id'); } }",
+      "app/Models/PostBuilder.php": "class PostBuilder extends \\Illuminate\\Database\\Eloquent\\Builder { public function __construct($q) { parent::__construct($q); $this->withGlobalScope('x', new Extra); } }" }],
+  ["a transformer of League Fractal", "return new \\League\\Fractal\\Resource\\Collection(Post::get(), app(T::class), 'posts');", "comments r:body,post_id | posts r:title,views",
+    { [`${C}T.php`]: "class T { public function transform(Post $p) { return ['t' => $p->title, 'c' => $p->comments()->pluck('body')]; } public function includeViews(Post $p) { return $p->views; } }" }],
+  ["an object that reads rows, handed to a package", "return new \\Vendor\\Table(new T);", "?", { [`${C}T.php`]: "class T { public function row(Post $p) { return $p->title; } }" }],
+  ["a facade of the project with a method dispatch()", "Sender::dispatch(new Work); return 1;", "posts", { [`${C}Sender.php`]: "class Sender extends \\Illuminate\\Support\\Facades\\Facade { protected static function getFacadeAccessor() { return Real::class; } }",
+    [`${C}Real.php`]: "class Real { public function dispatch(object $job) { return dispatch($job); } }", [`${C}Work.php`]: "class Work { public function handle() { Post::count(); } }" }],
+  ["a facade with a dispatch() that leads to something unknown", "Sender::dispatch(new Work); return 1;", "posts | ?", { [`${C}Sender.php`]: "class Sender extends \\Illuminate\\Support\\Facades\\Facade { protected static function getFacadeAccessor() { return 'sender'; } }", [`${C}Work.php`]: "class Work { public function handle() { Post::count(); } }" }],
+  ["a doubt in a constructor", "return (new Box)->go();", "posts | ?", { [`${C}Box.php`]: "class Box { private $x; public function __construct() { $this->x = app('x')->firstOrFail(); } public function go() { return Post::count(); } }" }],
+  ["a method of a package on a model", "return Post::find(1)->getFirstMedia('x');", "posts r:id | ?", { "app/Models/Post.php": `${E}class Post extends Model { use \\Spatie\\MediaLibrary\\InteractsWithMedia; }` }],
+  ["methods of Laravel on a model with a package", "$p = Post::find(1); $p->setHidden([]); $p->isDirty('title'); $p->getKey(); $p->makeHidden('x'); return $p->getTable();", "posts r:id", { "app/Models/Post.php": `${E}class Post extends Model { use \\Spatie\\MediaLibrary\\InteractsWithMedia; }` }],
+  ["a scope that ends the query", "return Post::query()->some($request->n)->pluck('title');", "posts r:title",
+    { "app/Models/Post.php": `${E}class Post extends Model { public function scopeSome($q, $n) { if ($n === 'all') { return $q->get(); } return $q->paginate($n); } }` }],
+  ["a scope that returns nothing", "return Post::query()->live()->count();", "posts r:status", { "app/Models/Post.php": `${E}class Post extends Model { public function scopeLive($q) { $q->where('status', 1); } }` }],
+  ["a resource that names its row in the constructor", "return R::collection(Post::all());", "posts r:title",
+    { [`${C}R.php`]: "class R extends \\Illuminate\\Http\\Resources\\Json\\JsonResource { public function __construct(private readonly Post $post) { parent::__construct($post); } public function toArray($r) { return ['t' => $this->post->title]; } }" }],
+  ["the user by the contract of Laravel", "return $this->who->posts()->count();", "posts r:user_id", {}, "public function __construct(private \\Illuminate\\Contracts\\Auth\\Authenticatable $who) {}"],
+  ["an address that is confirmed", "$u = User::find(1); if (! $u->hasVerifiedEmail()) { $u->markEmailAsVerified(); } return 1;", "users r:email_verified_at,id w:email_verified_at", { "database/migrations/2025_01_01_000001_v.php": "return new class extends \\Illuminate\\Database\\Migrations\\Migration { public function up(): void { \\Illuminate\\Support\\Facades\\Schema::table('users', function ($t) { $t->timestamp('email_verified_at'); }); } };" }],
+  ["a scope that joins a table, when a relation is loaded", "return Comment::find(1)->post->title;", "comments r:id,post_id | extras r:live,post_id | posts r:id,title",
+    { "database/migrations/2025_01_01_000000_x.php": "return new class extends \\Illuminate\\Database\\Migrations\\Migration { public function up(): void { \\Illuminate\\Support\\Facades\\Schema::create('extras', function ($t) { $t->id(); $t->foreignId('post_id'); $t->boolean('live'); }); } };",
+      "app/Models/Post.php": `${E}class Post extends Model { protected static function booted() { static::addGlobalScope('x', fn ($q) => $q->join('extras', 'extras.post_id', '=', 'posts.id')->where('extras.live', 1)); } }` }],
+  ["methods that write into their own object, called again", "$b = new Box; $b->by('title'); $b->by('views'); $b->by('title'); $first = $b->rows(); $c = new Box; $c->by('views'); $c->by('body'); return [$first, $c->rows()];", "posts r:body,title",
+    { [`${C}Box.php`]: "class Box { private $by = 'id'; public function by($c) { $this->by = $c; return $this; } public function rows() { return Post::where($this->by, 1)->count(); } }" }],
+  ["a method that returns its own object, called again", "$b = new Box; $b->by('title'); $c = new Box; $c->by('title')->by('views'); return $c->rows();", "posts r:views",
+    { [`${C}Box.php`]: "class Box { private $by = 'id'; public function by($c) { $this->by = $c; return $this; } public function rows() { return Post::where($this->by, 1)->count(); } }" }],
+  ["a column without its table, of a table that is joined", "return DB::table('posts')->join('users', 'users.id', '=', 'posts.user_id')->where('email', 1)->count();", "posts r:user_id | users r:email,id"],
+  ["a column that only another table has", "return Tag::find(1)->title;", "tags r:id | ?"],
+  ["a method that returns a collection of rows", "return $this->some()->sortBy('title')->values();", "posts r:status", { "app/Providers/P.php": "class P { public function boot() { \\Illuminate\\Database\\Eloquent\\Builder::macro('rows', function () { return $this->getModel()->newCollection($this->where('status', 1)->get()->all()); }); } }" },
+    "private function some(): \\Illuminate\\Support\\Collection { return Post::query()->rows(); }"],
+];
+for (const [name, body, expected, files, members] of cases) test(name, () => assert.equal(show(api(body, files, members)), expected));
+
+test("actions of routes as a list with names, and groups with a whole namespace", () => {
+  const { apis } = project({
+    "app/Api/PostController.php": "class PostController { public function index() { return Post::count(); } public function store() { Comment::count(); } }",
+    "app/Http/Controllers/Admin/TagController.php": "class TagController { public function index() { return Tag::count(); } }",
+    "routes/api.php": `Route::group(['namespace' => 'App\\Api', 'prefix' => 'v1/posts'], function () {
+        Route::get('', ['uses' => 'PostController@index', 'as' => 'index']); Route::post('', ['as' => 'store', 'middleware' => 'auth', 'uses' => 'PostController@store']); });
+      Route::group(['namespace' => 'Admin'], function () { Route::get('tags', ['uses' => 'TagController@index', 'as' => 'tags']); });
+      Route::get('users', ['as' => 'users', function () { return User::count(); }]);
+      Route::get('whole', ['uses' => '\\App\\Api\\PostController@index', 'as' => 'whole']);` });
+  assert.deepEqual(apis.map((a) => `${a.id} ${show(a)}`), ["GET /api/v1/posts posts", "POST /api/v1/posts comments", "GET /api/tags tags", "GET /api/users users", "GET /api/whole posts"]);
+  assert.deepEqual(apis[1].middleware, ["auth"]);
+});
+
+test("a sum that is added to itself again and again stays small", () => {
+  const lines = "$a = $a + $b + $a; $b = $b + $a + $b; ".repeat(60);
+  assert.equal(show(api(`$p = Post::find(1); $a = $p->views; $b = $p->id; ${lines} return $a;`)), "posts r:id,views");
+});
+
+test("an API with endless calls ends, keeps its tables, and says that it was cut", () => {
+  // Every method calls the next one twice with other values, so that there would be a million calls.
+  const depth = 20, methods = Array.from({ length: depth }, (_, i) => `private function m${i}($v) { ${i === depth - 1 ? "return Tag::where('name', $v)->count();" : `$this->m${i + 1}($v . 'a'); return $this->m${i + 1}($v . 'b');`} }`).join(" ");
+  const one = api("$this->m0('x'); return Comment::where('body', 1)->count();", {}, methods), start = Date.now();
+  assert.equal(show(one), "comments r:body | tags r:name | ?");
+  assert.ok(flat(one.steps).some((s) => /more than \d+ calls/.test(s.text)));
+  assert.ok(Date.now() - start < 20000);
+});
+
+test("parent::toArray() of a resource sends every column", () => {
+  const one = api("return new R(Post::find(1));", { [`${C}R.php`]: "class R extends \\Illuminate\\Http\\Resources\\Json\\JsonResource { public function toArray($r) { return parent::toArray($r); } }" });
+  assert.deepEqual(one.tables[0].sent, ["body", "created_at", "id", "status", "title", "updated_at", "user_id", "views"]);
+});
+
+test("a method that no controller has is said, but hides no table", () => {
+  const { apis } = project({ "routes/api.php": "Route::get('/x', [\\App\\Http\\Controllers\\X::class, 'gone']); Route::get('/y', [\\App\\Http\\Controllers\\Y::class, 'gone']);",
+    [`${C}X.php`]: "class X extends \\Illuminate\\Routing\\Controller { }", [`${C}Y.php`]: "class Y { use \\Illuminate\\Foundation\\Auth\\ResetsPasswords; }" });
+  assert.deepEqual(apis.map((a) => [a.unsure, flat(a.steps).map((s) => s.kind).join()]), [[0, "note"], [1, "unsure"]]);
+});
+
+test("a doubt in middleware is told once, apart from the APIs behind it", () => {
+  const { apis, guards } = project({ "routes/api.php": "Route::middleware(\\App\\Http\\Middleware\\Check::class)->group(function () { Route::get('/a', fn () => Post::count()); Route::get('/b', fn () => app('x')->firstOrFail()); });",
+    "app/Http/Middleware/Check.php": "class Check { public function handle($request, $next) { app('y')->firstOrFail(); return $next($request); } }" });
+  assert.deepEqual(apis.map((a) => [a.unsure, a.unsureBefore]), [[0, 1], [1, 1]]);
+  assert.deepEqual(guards.map((g) => [g.file, g.apis]), [["app/Http/Middleware/Check.php", 2]]);
+});
+
+test("a file of routes that writes the prefix api itself does not get it twice", () => {
+  const { apis } = project({ "routes/api.base.php": "Route::prefix('api')->group(function () { Route::get('a', fn () => 1); });", "routes/api.v2.php": "Route::get('b', fn () => 1);" });
+  assert.deepEqual(apis.map((a) => a.id).sort(), ["GET /api/a", "GET /api/b"]);
+});
