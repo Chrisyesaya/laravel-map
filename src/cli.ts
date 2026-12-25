@@ -11,6 +11,7 @@ const USAGE = `Usage: node src/cli.ts LARAVEL_FOLDER [options]
   --name NAME      the name of the project in the page (the name of its folder)
   --links          let file names open in VS Code; this writes the full path of the folder into the page
   --json           print the result as JSON instead of writing a page
+  --no-steps       leave the steps out of the JSON; only tables, columns and doubts
   --help, -h       show this text`;
 
 /** The steps of a helper that one API calls many times are written once. Without this, one API of a large project can
@@ -27,7 +28,7 @@ function once(steps: Step[], seen = new Set<Step>()): Step[] {
 function run(): number {
   let given;
   try {
-    given = parseArgs({ allowPositionals: true, options: { out: { type: "string", short: "o", default: "laravel-map.html" }, json: { type: "boolean", default: false }, name: { type: "string" }, links: { type: "boolean", default: false }, help: { type: "boolean", short: "h", default: false } } });
+    given = parseArgs({ allowPositionals: true, options: { out: { type: "string", short: "o", default: "laravel-map.html" }, json: { type: "boolean", default: false }, "no-steps": { type: "boolean", default: false }, name: { type: "string" }, links: { type: "boolean", default: false }, help: { type: "boolean", short: "h", default: false } } });
   } catch (error) {
     console.error(`${(error as Error).message.split(". ")[0]}\n\n${USAGE}`);
     return 2;
@@ -38,11 +39,18 @@ function run(): number {
   const root = resolve(positionals[0]);
   if (!statSync(root, { throwIfNoEntry: false })?.isDirectory()) { console.error(`${root} is not a folder.`); return 1; }
   try {
-    const result = analyze(root, values.name ?? basename(root));
+    // A large project takes minutes. A terminal shows how far it is; a file or another program gets nothing extra.
+    let shown = Date.now();
+    const result = analyze(root, values.name ?? basename(root), true, (done, all) => {
+      if (!process.stderr.isTTY || Date.now() - shown < 500) return;
+      shown = Date.now();
+      process.stderr.write(`\r${done} of ${all} APIs`);
+    });
+    if (process.stderr.isTTY) process.stderr.write("\r\x1b[K");
     if (values.json) { // one API on each line, since everything together can be more than a text may hold
       const { apis, ...rest } = result;
       process.stdout.write(`${JSON.stringify(rest, null, 2).slice(0, -2)},\n  "apis": [`);
-      apis.forEach((a, i) => process.stdout.write(`${i ? "," : ""}\n    ${JSON.stringify({ ...a, steps: once(a.steps) })}`));
+      apis.forEach((a, i) => process.stdout.write(`${i ? "," : ""}\n    ${JSON.stringify({ ...a, steps: values["no-steps"] ? undefined : once(a.steps) })}`));
       process.stdout.write("\n  ]\n}\n");
       return 0;
     }

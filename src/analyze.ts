@@ -13,7 +13,7 @@ export interface Result { project: string; apis: Api[]; problems: Problem[];
   /** Places in middleware and constructors of controllers that are not certain, each once, with the number of APIs behind it. */ guards: { text: string; file: string; line: number; apis: number }[];
   tables: { name: string; model: string | null; inferred: boolean; place: string; columns: { name: string; type: string; nullable: boolean; references: Reference | null }[] }[] }
 
-export function analyze(root: string, name: string, remember = true): Result {
+export function analyze(root: string, name: string, remember = true, /** Called before each API, with the number that is done. */ progress: (done: number, all: number) => void = () => {}): Result {
   const project = new Project(root), schema = readSchema(project), models = readModels(project), routes = readRoutes(project);
   const tracer = new Tracer(project, schema.tables, models, remember);
   const guards: Result["guards"] = [], known = new Map<string, Result["guards"][number]>();
@@ -30,7 +30,8 @@ export function analyze(root: string, name: string, remember = true): Result {
   const owner = new Map([...models.values()].map((m) => [m.table, m.klass.short]));
   const result: Result = {
     project: name,
-    apis: routes.routes.map((route) => {
+    apis: routes.routes.map((route, i) => {
+      progress(i, routes.routes.length);
       const { handler } = route;
       let flow;
       try { flow = tracer.trace(route); } catch (error) { // one strange API must not hide the others
