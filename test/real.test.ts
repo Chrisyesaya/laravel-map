@@ -104,6 +104,38 @@ const cases: [name: string, body: string, expected: string, files?: Record<strin
 ];
 for (const [name, body, expected, files, members] of cases) test(name, () => assert.equal(show(api(body, files, members)), expected));
 
+// The same for five more projects: Akaunting, Invoice Ninja, Pixelfed, Snipe-IT and Solidtime.
+const JOB = "class Job { protected $model; public function __construct(...$given) { $this->first(...$given); } public function first(...$given): void { if ($given[0] instanceof \\Illuminate\\Database\\Eloquent\\Model) { $this->model = $given[0]; } } }";
+const more: typeof cases = [
+  ["a list that is spread into parameters", "(new Remove(Post::find(1)))->handle(); return 1;", "posts r:id d", { [`${C}Job.php`]: JOB, [`${C}Remove.php`]: "class Remove extends Job { public function handle() { $this->model->delete(); } }" }],
+  ["a list with names that is spread", "return $this->go(...['b' => 1, 'a' => Post::find(1)]);", "posts r:id,title", {}, "private function go($a, $b) { return $a->title; }"],
+  ["a list that is not known and is spread", "return $this->go(...cache('x'));", "?", {}, "private function go($a) { return $a->firstOrFail(); }"],
+  ["a list that is spread into a new object", "$given = [Post::find(1)]; return (new Box(...$given))->go();", "posts r:id,title", { [`${C}Box.php`]: "class Box { public function __construct(private $post) {} public function go() { return $this->post->title; } }" }],
+  ["logging in", "if (! auth()->attempt($request->only('email', 'password'))) { return 0; } Auth::guard('web')->attempt(['name' => 1, 'password' => 2]); return 1;", "users r:email,name", {}],
+  ["logging in by a number", "Auth::loginUsingId(1); return 1;", "users r:id"],
+  ["a link for a new password", "return $this->broker()->sendResetLink($request->only('email'));", "password_reset_tokens r:created_at,email w:created_at,email,token | users r:email", {}, "private function broker() { return \\Illuminate\\Support\\Facades\\Password::broker(); }"],
+  ["a new password", "return Password::reset($request->all(), function ($user) { $user->name = 'x'; $user->save(); });", "password_reset_tokens r:created_at,email,token d | users r:email,id w:name"],
+  ["a list with thousands of texts", `return Post::whereIn('status', [${Array.from({ length: 30000 }, (_, i) => `'a${i}'`).join()}])->count();`, "posts r:status"],
+  ["a static property that a loop of calls sets", "Box::go(3); return Box::rows();", "posts r:title", { [`${C}Box.php`]: "class Box { private static $by = 'views'; private static $last = null; public static function go($n) { self::$last = $n > 1; self::$by = 'title'; if ($n) { return self::go($n - 1); } } public static function rows() { return Post::where(self::$by, 1)->count(); } }" }],
+  ["a static property that is set again by a call that is remembered", "Box::by('title'); Box::by('body'); Box::by('title'); return Box::rows();", "posts r:title", { [`${C}Box.php`]: "class Box { private static $by = 'views'; public static function by($c) { self::$by = $c; } public static function rows() { return Post::where(self::$by, 1)->count(); } }" }],
+];
+for (const [name, body, expected, files, members] of more) test(name, () => { const start = Date.now(); assert.equal(show(api(body, files, members)), expected); assert.ok(Date.now() - start < 10000, "it takes too long"); });
+
+test("models that find themselves by the address", () => {
+  const of = (body: string) => project({ "app/Models/Post.php": `${E}class Post extends Model { ${body} }`, "routes/api.php": "Route::get('/x/{post}', [\\App\\Http\\Controllers\\X::class, 'show']);", [`${C}X.php`]: "class X { public function show(Post $post) { return 1; } }" }).apis.map(show).join();
+  assert.equal(of("public function resolveRouteBinding($value, $field = null) { return $this->resolveRouteBindingQuery($this, $value, $field)->where('status', 1)->firstOrFail(); }"), "posts r:id,status");
+  assert.equal(of("public function resolveRouteBinding($value, $field = null) { return parent::resolveRouteBinding($value, 'title'); }"), "posts r:title");
+  assert.equal(of("public function resolveRouteBindingQuery($query, $value, $field = null) { return $query->where('views', $value); }"), "posts r:views");
+});
+
+test("the namespace of the controllers in a property of the provider", () => {
+  const { apis } = project({
+    "app/Http/Controllers/Tags.php": "class Tags { public function index() { return Post::count(); } }", "app/Http/Controllers/Api/Tags.php": "class Tags { public function index() { return Tag::count(); } }",
+    "app/Providers/RouteProvider.php": "class RouteProvider { protected $namespace = 'App\\Http\\Controllers'; public function map() { Route::prefix('api')->namespace($this->namespace . '\\Api')->group(base_path('routes/api.php')); } }",
+    "routes/api.php": "Route::get('tags', 'Tags@index');" });
+  assert.deepEqual(apis.map((a) => `${a.id} ${show(a)}`), ["GET /api/tags tags"]);
+});
+
 test("actions of routes as a list with names, and groups with a whole namespace", () => {
   const { apis } = project({
     "app/Api/PostController.php": "class PostController { public function index() { return Post::count(); } public function store() { Comment::count(); } }",

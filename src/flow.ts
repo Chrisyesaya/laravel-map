@@ -101,6 +101,7 @@ const KINDS = 8;
  * counts as doing the same again, whatever it is given, so that every method is still followed once. */
 /** What a call has done, to do it again without following it. */
 type Known = { steps: Step[]; usage: Map<string, Usage>; result: Value; waiting: Map<Node, { file: File; line: number }>; ran: Set<Node>; /** It returned $this. */ itself?: boolean; /** What it wrote into its own object. */ after?: Map<string, Value>; /** The static properties it set. */ wrote?: Map<string, Value> };
+const LOGIN = /^(attempt|attemptWhen|validate|once|loginUsingId|onceUsingId|sendResetLink|reset)$/;
 const CALLS = 5000;
 const CUT = `This API makes more than ${CALLS} calls. After those, a method that was already followed counts as doing the same again, also when it is given something else`;
 
@@ -1030,7 +1031,7 @@ export class Tracer {
       }
       case "new": {
         this.seen.add(node);
-        const given = args(node).map((a) => this.eval(a, scope));
+        const given = args(node).flatMap((a) => (a?.kind === "variadic" ? this.spread(a, scope, 8).list : [this.eval(a, scope)]));
         if (node.what.kind === "class") return this.make(this.project.unnamed(scope.file, node.what), given);
         const wanted = this.classes(node.what, scope);
         if (!wanted.length) return UNKNOWN;
@@ -1559,6 +1560,8 @@ export class Tracer {
     }
     if (last === "DB") return this.db(name, given, node, scope);
     if (last === "Http") return this.http({ is: "class", klass: "Http" }, name, given, scope, node);
+    if ((last === "Auth" || last === "Password") && LOGIN.test(name)) return this.login(name, given, scope, node);
+    if (last === "Password" && name === "broker") return { is: "class", klass: "Password" };
     if (last === "Auth" && name === "user") return this.user();
     if (last === "Auth" && name === "guard") return { is: "class", klass };
     if (last === "Pipeline") return this.pipeline({ is: "object", klass, props: new Map() }, name, given, scope, node);
@@ -1626,14 +1629,23 @@ export class Tracer {
     return this.follow(found, self, this.ordered(found.node, given, scope), scope, node);
   }
 
+  /** What ...$values puts in the place of parameters. When the list is not known, each place that is left can hold any of it. */
+  private spread(node: Node, scope: Scope, left: number): { list: Value[]; named: Map<string, Value> } {
+    const held = this.eval(node.what, scope);
+    if (held.is === "array" && held.list?.length) return { list: held.list.map((v, i) => held.items.get(String(i)) ?? v), named: new Map() };
+    if (held.is === "array" && held.items.size) return { list: [], named: new Map([...held.items].filter(([k]) => !/^\d+$/.test(k))) };
+    return { list: Array.from({ length: Math.max(0, left) }, () => (held.is === "array" && held.each) || (held.is === "array" && !held.open && !held.keys?.length ? OTHER : this.element(held))), named: new Map() };
+  }
+
   /** The values for the parameters of a method, also when they are given by name. */
   private ordered(method: Node, given: Node[], scope: Scope): Value[] {
     const result: Value[] = [];
-    given.forEach((a, i) => {
-      if (a?.kind !== "namedargument") { result[i] = this.callable(a, scope) ?? this.eval(a, scope); return; }
-      const at = method.arguments.findIndex((p: Node) => text(p.name) === a.name);
-      result[at === -1 ? i : at] = this.eval(a.value, scope);
-    });
+    const named = (name: string, value: Value) => { const at = method.arguments.findIndex((p: Node) => text(p.name) === name); result[at === -1 ? result.length : at] = value; };
+    for (const a of given) {
+      if (a?.kind === "namedargument") named(a.name, this.eval(a.value, scope));
+      else if (a?.kind === "variadic") { const spread = this.spread(a, scope, method.arguments.length - result.length); result.push(...spread.list); for (const [k, v] of spread.named) named(k, v); }
+      else result.push(this.callable(a, scope) ?? this.eval(a, scope));
+    }
     return Array.from(result, (v) => v ?? OTHER);
   }
 
@@ -1704,6 +1716,23 @@ export class Tracer {
     return result;
   }
 
+  /** What Laravel does itself when somebody logs in or asks for a new password. */
+  private login(name: string, given: Node[], scope: Scope, node: Node): Value {
+    const values = given.map((a) => (this.callable(a, scope) ? OTHER : this.eval(a, scope))), user = this.user(), [first] = values;
+    if (user.is !== "model") { this.unsure(`${name}() looks for a user, and there is no model User`, scope, node); return OTHER; }
+    const { model } = user, columns = this.tables.get(model.table)?.columns, keys = first?.is === "array" && first.keys?.length ? first.keys.filter((k) => k !== "password" && k !== "password_confirmation" && k !== "token") : ["email"];
+    if (/UsingId$/.test(name)) { this.data("read", model.table, "Find the user, and log in", [model.key], [], scope, node); return user; }
+    const known = keys.filter((k) => !columns || columns.has(k));
+    this.data("read", model.table, "Find the user", [...known, ...(name === "sendResetLink" || name === "reset" ? [] : ["password"])], [], scope, node);
+    if (name === "sendResetLink" || name === "reset") {
+      const tokens = ["password_reset_tokens", "password_resets"].find((t) => this.tables.has(t)) ?? "password_reset_tokens";
+      if (name === "reset") this.data("delete", tokens, "Check and remove the token for a new password", ["email", "token", "created_at"], [], scope, node);
+      else this.data("create", tokens, "Keep a token for a new password", ["email", "created_at"], ["email", "token", "created_at"], scope, node);
+    }
+    if (name === "reset") for (const a of given) if (this.callable(a, scope)) this.closure(a, scope, [user, OTHER]);
+    return OTHER;
+  }
+
   private user(): Value {
     const model = [...this.models.values()].find((m) => m.klass.short === "User");
     return model ? one(model) : OTHER;
@@ -1723,6 +1752,7 @@ export class Tracer {
     if ((owner.is === "function" || owner.is === "method" || owner.is === "object") && name === "__invoke") return this.invoke(owner, given.map((a) => this.eval(a, scope)), scope, node);
     if (owner.is === "connection") return this.db(name, given, node, scope, owner.name);
     if (owner.is === "class" && short(owner.klass) === "Http") return this.http(owner, name, given, scope, node);
+    if (owner.is === "class" && /^(Auth|Password)$/.test(short(owner.klass)) && LOGIN.test(name)) return this.login(name, given, scope, node);
     if (owner.is === "class" && short(owner.klass) === "Auth" && name === "user") return this.user();
     if (owner.is === "class" && short(owner.klass) === "Auth" && name === "guard") return owner;
     if (owner.is === "class" && short(owner.klass) === "Mail") {
@@ -1918,7 +1948,9 @@ export class Tracer {
       case "resolveRouteBindingQuery": case "resolveRouteBinding": { // the key is null when the address names no column
         const query = values[0]?.is === "query" ? values[0] : this.begin(model), column = texts(values[name === "resolveRouteBinding" ? 1 : 2] ?? NOTHING);
         for (const c of column.length ? column : [this.routeKey(model)]) query.reads.add(c);
-        return name === "resolveRouteBinding" ? this.query(query, "first", node, scope) : query;
+        if (name === "resolveRouteBindingQuery") return query;
+        this.finishQuery(query, `Find ${a(named)} from the address`, node, scope);
+        return one(model);
       }
       case "createToken": this.at({ kind: "create", text: "Create an API token (table of Laravel Sanctum or Passport)" }, scope, node); return OTHER;
       case "notify": this.mailStep(given[0], scope, node); return OTHER;

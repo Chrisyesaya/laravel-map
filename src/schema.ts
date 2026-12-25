@@ -379,6 +379,7 @@ export function readRoutes(project: Project): { routes: Route[]; problems: Probl
         if (name === "can" && first) group.middleware.push(["can:" + first, ...given.slice(1).map(say).filter((s) => s !== null)].join(","));
         if ((name === "name" || name === "as") && first) group.name += first;
         if (name === "controller" && first) group.controller = first;
+        if (name === "namespace" && first === null && given[0]?.kind !== "nullkeyword") problems.push({ text: "A route has a namespace that is not written out, so its controllers may be others", file: file.path, line });
         if (name === "namespace" && first) group.namespace = [group.namespace, first].filter(Boolean).join("\\");
       }
     };

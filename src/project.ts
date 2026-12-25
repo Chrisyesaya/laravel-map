@@ -84,6 +84,11 @@ export class Project {
       case "encapsedpart": return deeper(node.expression);
       case "bin": return node.type === "." ? all([node.left, node.right]) : null;
       case "variable": { const held = vars.get(node.name); return held && held !== node ? deeper(held) : null; }
+      case "propertylookup": { // $this->namespace in a service provider
+        const owner = klass ?? [...this.classes.values()].find((k) => k.file === file)?.name;
+        const held = node.what.kind === "variable" && node.what.name === "this" && owner ? this.property(owner, text(node.offset)) : null;
+        return held ? this.literal(file, held, new Map(), owner) : null;
+      }
       case "magic": return node.value === "__DIR__" ? posix.dirname(`/${file.path}`) : null;
       case "staticlookup": {
         const name = ["selfreference", "staticreference"].includes(node.what.kind) || ["self", "static"].includes(text(node.what)) ? klass : this.resolve(file, node.what);
