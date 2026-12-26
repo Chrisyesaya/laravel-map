@@ -46,6 +46,14 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm audit --omit=dev # what is shipped
+      - name: The command line works after it is installed elsewhere
+        run: |
+          npm pack --pack-destination "$RUNNER_TEMP"
+          mkdir "$RUNNER_TEMP/elsewhere" && cd "$RUNNER_TEMP/elsewhere" && npm init -y > /dev/null
+          npm install --no-audit --no-fund "$RUNNER_TEMP"/laravel-map-*.tgz
+          npx laravel-map "$GITHUB_WORKSPACE/test/shop" --out map.html | grep '^18 APIs'
+          npx laravel-map "$GITHUB_WORKSPACE/test/shop" --against "$GITHUB_WORKSPACE/test/shop" --fail-on conflict,write
+          test "$(ls node_modules/laravel-map | sort | xargs)" = "CHANGELOG.md LICENSE README.md dist package.json page"
       - run: npm run package
       - name: Only the expected files are in the package
         run: |
@@ -111,3 +119,31 @@ jobs:
         run: |
           if [ "$RUNNER_OS" = Windows ]; then VSCODE_PATH="$PWD/code/Code.exe" node vscode/test/start.mjs packaged/extension
           else VSCODE_PATH="$PWD/code/code" xvfb-run -a node vscode/test/start.mjs packaged/extension; fi
+
+  action:
+    name: Action for pull requests
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./
+        id: map
+        with: { project: test/shop, fail-on: conflict }
+      - name: The report is there
+        env: { REPORT: "${{ steps.map.outputs.report }}" }
+        run: grep '^## Laravel Map' "$REPORT"
+      - name: A dropped column that is still used
+        run: |
+          cat > test/shop/database/migrations/2030_01_01_000000_drop.php <<'PHP'
+          <?php
+          use Illuminate\Support\Facades\Schema;
+          return new class extends Illuminate\Database\Migrations\Migration { public function up(): void { Schema::table('products', function ($t) { $t->dropColumn('stock'); }); } };
+          PHP
+      - uses: ./
+        id: conflict
+        continue-on-error: true
+        with: { project: test/shop, fail-on: conflict }
+      - name: It fails, and names the column
+        env: { REPORT: "${{ steps.conflict.outputs.report }}", OUTCOME: "${{ steps.conflict.outcome }}" }
+        run: test "$OUTCOME" = failure && grep 'products.stock' "$REPORT"

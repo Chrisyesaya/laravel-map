@@ -6,3 +6,4 @@ vscode/THIRD-PARTY.md
 *.vsix
 # Maps contain parts of the code of the project that was read.
 /*.html
+/dist/

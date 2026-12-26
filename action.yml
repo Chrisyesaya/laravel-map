@@ -1,0 +1,69 @@
+name: Laravel Map
+description: Shows which tables and columns the APIs of a Laravel project use in another way after a pull request, and which dropped columns are still used.
+author: Chrisyesaya
+branding: { icon: map, color: blue }
+inputs:
+  project:
+    description: The folder of the Laravel project in the repository
+    default: "."
+  base:
+    description: The commit to compare with. Without it, the one that the pull request goes to
+    default: ${{ github.event.pull_request.base.sha }}
+  fail-on:
+    description: 'What makes the check fail, with commas between: conflict, possible, write, uncertain. Without it, the check only reports'
+    default: ""
+  comment:
+    description: '"true" keeps one comment with the report on the pull request. This needs "pull-requests: write"'
+    default: "false"
+  token:
+    description: For the comment
+    default: ${{ github.token }}
+outputs:
+  report:
+    description: The file with the report, in Markdown
+    value: ${{ steps.compare.outputs.report }}
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@v7
+      with: { node-version: "24" }
+    - name: Install Laravel Map
+      shell: bash
+      run: npm ci --omit=dev --ignore-scripts --no-audit --no-fund --prefix "$GITHUB_ACTION_PATH"
+    - name: Compare
+      id: compare
+      shell: bash
+      env:
+        PROJECT: ${{ inputs.project }}
+        BASE: ${{ inputs.base }}
+        FAIL_ON: ${{ inputs.fail-on }}
+      run: |
+        if [ -z "$BASE" ]; then echo "::error::There is no commit to compare with. Run this on pull_request, or set base."; exit 1; fi
+        if ! [[ "$BASE" =~ ^[0-9a-f]{40}$ ]]; then echo "::error::base has to be the full SHA of a commit."; exit 1; fi
+        before="$RUNNER_TEMP/laravel-map-before" report="$RUNNER_TEMP/laravel-map.md"
+        git cat-file -e "$BASE^{commit}" 2>/dev/null || git fetch --quiet --no-tags --depth=1 origin "$BASE"
+        git worktree add --quiet --detach "$before" "$BASE"
+        echo "report=$report" >> "$GITHUB_OUTPUT"
+        status=0
+        node "$GITHUB_ACTION_PATH/src/cli.ts" "$PROJECT" --against "$before/$PROJECT" --out "$report" ${FAIL_ON:+--fail-on "$FAIL_ON"} || status=$?
+        git worktree remove --force "$before"
+        if [ -f "$report" ]; then cat "$report" >> "$GITHUB_STEP_SUMMARY"; fi
+        echo "status=$status" >> "$GITHUB_OUTPUT"
+    - name: Comment
+      if: inputs.comment == 'true' && github.event.pull_request.number
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        NUMBER: ${{ github.event.pull_request.number }}
+        REPORT: ${{ steps.compare.outputs.report }}
+      run: |
+        [ -f "$REPORT" ] || exit 0
+        { echo "<!-- laravel-map -->"; head -c 60000 "$REPORT"; } > "$REPORT.comment"
+        known=$(gh api --paginate "repos/$GITHUB_REPOSITORY/issues/$NUMBER/comments" --jq '.[] | select(.user.type == "Bot" and (.body | startswith("<!-- laravel-map -->"))) | .id' | head -n 1)
+        if [ -n "$known" ]; then gh api --silent -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$known" -F body=@"$REPORT.comment"
+        else gh api --silent -X POST "repos/$GITHUB_REPOSITORY/issues/$NUMBER/comments" -F body=@"$REPORT.comment"; fi
+    - name: Result
+      shell: bash
+      env:
+        STATUS: ${{ steps.compare.outputs.status }}
+      run: exit "$STATUS"
