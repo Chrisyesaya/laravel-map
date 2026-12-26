@@ -107,12 +107,15 @@ function stepView(step) {
 }
 const flowView = (steps) => h("ol", { class: "flow" }, steps.map(stepView));
 
+/** A step that adds something to a table whose name is not known, such as an API token. */
+const addsUnnamed = (steps) => steps.some((s) => (s.kind === "create" && !s.table) || addsUnnamed(s.steps ?? []));
+
 function apiView(api) {
   const changed = own(api).filter((t) => t.write.length || t.actions.includes("delete"));
   return [
     h("header", null, h("h1", null, method(api.method), " ", h("span", { class: "code" }, api.uri)),
       h("p", { class: "muted" }, api.handler, " · ", place(api), api.middleware.length > 0 && ` · ${api.middleware.join(", ")}`),
-      h("p", null, changed.length ? ["Changes ", changed.map((t, i) => [i > 0 && ", ", h("button", { class: "table", type: "button", onclick: () => openTable(t.name) }, t.name)])] : "Changes nothing",
+      h("p", null, changed.length ? ["Changes ", changed.map((t, i) => [i > 0 && ", ", h("button", { class: "table", type: "button", onclick: () => openTable(t.name) }, t.name)])] : addsUnnamed(api.steps) ? "Adds to a table that the project does not name" : "Changes nothing",
         `, uses ${many(own(api).length, "table")}.`),
       api.unsure > 0 && h("p", { class: "warn" }, `${many(api.unsure, "place")} could not be followed for certain. Look for “Not certain” below.`),
       api.unsureBefore > 0 && h("p", { class: "muted" }, `${many(api.unsureBefore, "place")} in the code before it (middleware, or the constructor) could not be followed for certain.`)),

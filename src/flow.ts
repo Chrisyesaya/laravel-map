@@ -1992,7 +1992,12 @@ export class Tracer {
         this.finishQuery(query, `Find ${a(named)} from the address`, node, scope);
         return one(model);
       }
-      case "createToken": this.at({ kind: "create", text: "Create an API token (table of Laravel Sanctum or Passport)" }, scope, node); return OTHER;
+      case "createToken": { // of Sanctum, unless the project also has the tables of Passport
+        const table = "personal_access_tokens", known = this.tables.has("oauth_access_tokens") ? undefined : this.tables.get(table);
+        if (known) this.data("create", table, "Create an API token", [], ["tokenable_type", "tokenable_id", "name", "token", "abilities", "expires_at"].filter((c) => known.columns.has(c)), scope, node);
+        else this.at({ kind: "create", text: "Create an API token (table of Laravel Sanctum or Passport)" }, scope, node);
+        return OTHER;
+      }
       case "notify": this.mailStep(given[0], scope, node); return OTHER;
       case "setTable": this.unsure("The table of a model is changed while running", scope, node); return owner;
       case "getTable": return { is: "text", value: model.table };

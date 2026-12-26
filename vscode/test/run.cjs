@@ -13,6 +13,9 @@ const tests = {
     assert.ok(!map.apiView.message);
     assert.equal(map.apis.roots.flatMap((g) => g.apis).length, 18);
     assert.equal(map.tables.roots.length, 12);
+    const login = map.apis.getTreeItem(map.apis.item("POST /api/login")); // it adds a token, to a table that the project does not name
+    assert.match(login.tooltip, /adds to a table without a known name, uses 1 table$/);
+    assert.equal(login.iconPath.id, "edit");
   },
   async "opening a map reports the place, and the page works under its content policy"(map) {
     await vscode.commands.executeCommand("laravelMap.open", { api: "GET /api/legacy" });

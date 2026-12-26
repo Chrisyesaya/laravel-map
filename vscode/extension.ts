@@ -28,10 +28,13 @@ function findProjects(): string[] {
   return found;
 }
 
+/** A step that adds something to a table whose name is not known, such as an API token. */
+const addsUnnamed = (steps: Api["steps"]): boolean => steps.some((s) => (s.kind === "create" && !s.table) || addsUnnamed(s.steps ?? []));
+
 function summary(api: Api): string {
   const changed = own(api).filter((t) => t.write.length || t.actions.includes("delete")).map((t) => t.name);
   const names = changed.length > 2 ? many(changed.length, "table") : changed.join(" and ");
-  return `${changed.length ? `changes ${names}, ` : ""}uses ${many(own(api).length, "table")}`;
+  return `${changed.length ? `changes ${names}, ` : addsUnnamed(api.steps) ? "adds to a table without a known name, " : ""}uses ${many(own(api).length, "table")}`;
 }
 
 class Tree implements vscode.TreeDataProvider<Item> {
@@ -68,7 +71,7 @@ class Tree implements vscode.TreeDataProvider<Item> {
     node.id = item.kind === "api" ? `api ${item.api.id}` : `table ${item.table.name}`;
     node.command = { command: "laravelMap.open", title: "Open Map", arguments: [place] };
     if (item.kind === "api") {
-      const writes = own(item.api).some((t) => t.write.length || t.actions.includes("delete"));
+      const writes = own(item.api).some((t) => t.write.length || t.actions.includes("delete")) || addsUnnamed(item.api.steps);
       node.iconPath = new vscode.ThemeIcon(writes ? "edit" : "eye");
       node.description = item.api.unsure ? "partly uncertain" : "";
       node.tooltip = `${item.api.id}\n${item.api.handler}\n${summary(item.api)}`;

@@ -161,7 +161,8 @@ Each of these runs with `npm test` or `npm run bench`, so you can check it.
   | 2805 | 2000 of 2000 | 800 | 7200 | 100.0% | 4.9 | 289 |
   | 5605 | 4000 of 4000 | 1600 | 14400 | 100.0% | 9.1 | 379 |
 
-  Measured on Windows 11 with Node 24.15.0, AMD Ryzen 5 5600H with Radeon Graphics. A large application takes seconds, not minutes.
+  Measured on Windows 11 with Node 24.15.0, AMD Ryzen 5 5600H with Radeon Graphics. Most real applications take seconds too, but a very
+  large one can take minutes, see below.
 
   These projects are regular, and real ones are not, so do not expect the same share there.
 
