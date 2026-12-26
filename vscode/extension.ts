@@ -5,6 +5,7 @@ import { basename, isAbsolute, join, relative, resolve } from "node:path";
 import { Worker } from "node:worker_threads";
 import type { Api, Result } from "../src/analyze.ts";
 import { page } from "../src/page.ts";
+import type { Told } from "./worker.ts";
 
 /** What the map shows: one API or one table. */
 type Place = { api: string } | { table: string };
@@ -94,6 +95,10 @@ export class LaravelMap implements vscode.CodeLensProvider, vscode.Disposable {
   error: string | null = null;
   private worker: Worker | null = null;
   private timer: NodeJS.Timeout | undefined;
+  /** A file changed while the project was being read, so one more reading has to follow. */
+  private again = false;
+  /** Stopped by hand. Nothing is read until that is asked for. */
+  private stopped = false;
   private lensesChanged = new vscode.EventEmitter<void>();
   onDidChangeCodeLenses = this.lensesChanged.event;
   private apis = new Tree();
@@ -112,20 +117,37 @@ export class LaravelMap implements vscode.CodeLensProvider, vscode.Disposable {
     if (root !== this.root) { this.panel?.dispose(); this.result = null; this.apis.set([]); this.tables.set([]); }
     this.root = root;
     if (root) await this.read();
-    else { this.stop(); await this.state("none"); this.apiView.description = ""; this.lensesChanged.fire(); }
+    else { this.stop(); await this.state("none"); this.apiView.description = ""; this.apiView.message = undefined; this.lensesChanged.fire(); }
   }
 
   private state(value: string): Thenable<unknown> { return vscode.commands.executeCommand("setContext", "laravelMap.state", value); }
 
-  private stop(): void { clearTimeout(this.timer); void this.worker?.terminate(); this.worker = null; }
+  private stop(): void { clearTimeout(this.timer); this.again = false; void this.worker?.terminate(); this.busy(null); }
+
+  private busy(worker: Worker | null): void { this.worker = worker; void vscode.commands.executeCommand("setContext", "laravelMap.reading", Boolean(worker)); }
+
+  /** The command to stop reading, for a project that takes long. */
+  async halt(): Promise<void> {
+    if (!this.worker) return;
+    this.stop();
+    this.stopped = true;
+    if (!this.result) await this.state("stopped"); // what was read before stays
+    this.apiView.message = this.result ? "Reading was stopped. This is the map from before it. Changes are not read until you choose Read Project Again." : undefined;
+  }
+
+  progress(done: number, all: number): void { this.apiView.message = `Reading ${basename(this.root!)}: ${done} of ${many(all, "API")}`; }
 
   async read(): Promise<void> {
     if (!this.root) return;
     this.stop();
+    this.stopped = false;
+    if (!this.result) { await this.state("reading"); this.apiView.message = `Reading ${basename(this.root)}`; }
+    this.stop(); // another reading may have begun meanwhile
     const root = this.root, begin = Date.now();
-    const worker = this.worker = new Worker(join(this.context.extensionPath, "dist", "worker.cjs"), { workerData: { root, name: basename(root) } });
+    const worker = new Worker(join(this.context.extensionPath, "dist", "worker.cjs"), { workerData: { root, name: basename(root) } });
+    this.busy(worker);
     const done = new Promise<Result | null>((finish, fail) => {
-      worker.once("message", finish);
+      worker.on("message", (told: Told) => { if ("result" in told) finish(told.result); else if (this.worker === worker) this.progress(told.done, told.all); });
       worker.once("error", fail);
       worker.once("exit", () => finish(null)); // a newer reading has replaced this one
     });
@@ -134,14 +156,16 @@ export class LaravelMap implements vscode.CodeLensProvider, vscode.Disposable {
       result = await vscode.window.withProgress({ location: { viewId: "laravelMap.apis" } }, () => done);
     } catch (error) {
       if (this.worker !== worker) return;
+      this.busy(null);
       this.error = (error as Error).message;
       this.log.appendLine(this.error);
       if (!this.result) await this.state("failed"); // what was read before stays
       this.apiView.message = this.result ? "The last change could not be read. This is the map from before it." : undefined;
+      if (this.again) void this.read();
       return;
     }
     if (!result || this.worker !== worker) return;
-    this.worker = null;
+    this.busy(null);
     this.error = null;
     this.result = result;
     this.fill(result);
@@ -150,6 +174,7 @@ export class LaravelMap implements vscode.CodeLensProvider, vscode.Disposable {
     for (const p of result.problems) this.log.appendLine(`  ${p.file}:${p.line} ${p.text}`);
     if (result.unreached.length) this.log.appendLine(`${many(result.unreached.length, "method")} with tables that no API leads to:`);
     for (const u of result.unreached) this.log.appendLine(`  ${u.file}:${u.line} ${u.name}`);
+    if (this.again) void this.read();
   }
 
   private fill(result: Result): void {
@@ -169,14 +194,17 @@ export class LaravelMap implements vscode.CodeLensProvider, vscode.Disposable {
   touched(path: string): void {
     if (!this.root || !path.endsWith(".php") || this.outside(path) || /[\\/](vendor|storage|node_modules)[\\/]/.test(path.slice(this.root.length)) || !vscode.workspace.getConfiguration("laravelMap").get("readOnSave")) return;
     clearTimeout(this.timer);
-    this.timer = setTimeout(() => void this.read(), 400);
+    this.timer = setTimeout(() => this.follow(), 400);
   }
+
+  /** Reads after a change. A reading that goes on is not thrown away: on a large project none would ever end. */
+  follow(): void { if (this.stopped) return; if (this.worker) this.again = true; else void this.read(); }
 
   private outside(path: string): boolean { const way = relative(this.root!, path); return way.startsWith("..") || isAbsolute(way); }
 
   // -- the map --------------------------------------------------------------------
   open(place?: Place): void {
-    if (!this.result) { void vscode.window.showInformationMessage(this.root ? "The project is still being read, or could not be read." : "No Laravel project is open."); return; }
+    if (!this.result) { void this.explain(); return; }
     if (place) this.wanted = place;
     if (this.panel) {
       this.panel.reveal(undefined, true);
@@ -189,6 +217,14 @@ export class LaravelMap implements vscode.CodeLensProvider, vscode.Disposable {
     this.panel.onDidDispose(() => { this.panel = null; this.shown = null; this.wanted = null; });
     this.panel.webview.onDidReceiveMessage((m) => void this.receive(m));
     this.render();
+  }
+
+  /** Why there is no map yet, with the way to get one. */
+  private async explain(): Promise<void> {
+    if (!this.root) { void vscode.window.showInformationMessage("No Laravel project is open."); return; }
+    if (this.worker) { void vscode.window.showInformationMessage("The project is still being read. The side bar of Laravel Map shows how far it is."); return; }
+    const read = "Read Project";
+    if (await vscode.window.showInformationMessage(this.stopped ? "Reading was stopped, so there is no map yet." : "The project could not be read. See Output, Laravel Map.", read) === read) await this.read();
   }
 
   private render(): void {
@@ -277,7 +313,7 @@ export function activate(context: vscode.ExtensionContext): LaravelMap {
   context.subscriptions.push(
     map,
     command("open", (place?: Place) => map.open(place)), command("find", () => map.find()), command("export", () => map.export()), command("choose", () => map.choose()),
-    command("refresh", () => (map.root ? map.read() : map.start())),
+    command("stop", () => map.halt()), command("refresh", () => (map.root ? map.read() : map.start())),
     vscode.languages.registerCodeLensProvider({ scheme: "file", pattern: "**/*.php" }, map),
     watcher, watcher.onDidChange((u) => map.touched(u.fsPath)), watcher.onDidCreate((u) => map.touched(u.fsPath)), watcher.onDidDelete((u) => map.touched(u.fsPath)),
     vscode.workspace.onDidSaveTextDocument((d) => map.touched(d.fileName)),

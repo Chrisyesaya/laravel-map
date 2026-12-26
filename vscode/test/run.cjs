@@ -86,6 +86,36 @@ const tests = {
     assert.equal(map.worker, null);
     assert.equal(map.error, null);
   },
+  async "a change while the project is read does not start over, and is read afterwards"(map) {
+    await new Promise((r) => setTimeout(r, 1500)); // the events of the tests before
+    await until("rest", () => !map.worker);
+    const old = map.result, reading = map.read();
+    await until("a reading", () => map.worker);
+    const { worker } = map;
+    map.follow();
+    assert.equal(map.worker, worker);
+    await reading;
+    const first = map.result;
+    assert.notEqual(first, old);
+    await until("the reading after it", () => map.result !== first && !map.worker);
+    assert.equal(map.again, false);
+  },
+  async "reading can be stopped, and the map from before it stays"(map) {
+    const old = map.result, reading = map.read();
+    await until("a reading", () => map.worker);
+    map.progress(40, 812);
+    assert.equal(map.apiView.message, "Reading my shop: 40 of 812 APIs");
+    await vscode.commands.executeCommand("laravelMap.stop");
+    await reading;
+    assert.equal(map.worker, null);
+    assert.equal(map.result, old);
+    assert.match(map.apiView.message, /was stopped/);
+    map.follow(); // saving a file does not start it again
+    assert.equal(map.worker, null);
+    await vscode.commands.executeCommand("laravelMap.refresh");
+    assert.notEqual(map.result, old);
+    assert.ok(!map.apiView.message);
+  },
   async "a map that is opened while the project is read again shows what was asked for"(map) {
     for (const again of [() => map.fill(map.result), () => vscode.commands.executeCommand("laravelMap.open", { table: "orders" })]) {
       map.panel?.dispose();

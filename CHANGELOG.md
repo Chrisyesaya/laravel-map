@@ -43,6 +43,8 @@ Found in Koel, Monica, BookStack, Crater and Firefly III:
 
 ### Added
 
+- The extension counts the APIs while it reads, and reading can be stopped. A file that is saved meanwhile no longer
+  starts the reading over, which on a project of minutes meant that it never ended.
 - `--against`: what a branch changes in the tables behind each API, and dropped or renamed columns that code still names.
   With `--fail-on` for scripts, and an action for GitHub that can comment on pull requests.
 - `state` for each API in `--json`: `complete`, `uncertain`, `cut`, `failed` or `missing`.
