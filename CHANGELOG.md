@@ -40,6 +40,8 @@ Found in Koel, Monica, BookStack, Crater and Firefly III:
 - `$a instanceof ($b->type())` and `clone (...)` around anything but a variable: the whole file could not be read.
 - A file of routes that writes the prefix `api` itself got it twice.
 - `--json` stopped with *Invalid string length* for large projects.
+- `createToken()` now names the table `personal_access_tokens` when the project has it. Without it, the map said *Changes
+  nothing*, although a step showed the token.
 
 ### Added
 
