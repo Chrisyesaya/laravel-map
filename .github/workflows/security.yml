@@ -1,0 +1,62 @@
+name: Security
+# Every day, because a weakness can become known in a dependency that did not change.
+on:
+  schedule:
+    - cron: "43 22 * * *" # 05:43 in Jakarta
+  workflow_dispatch:
+  pull_request:
+    paths: ["package-lock.json", ".github/workflows/security.yml"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: security-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  trivy:
+    name: Trivy
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      # One fixed file, checked by its hash. In March 2026 a changed Trivy (0.69.4) was published for some hours, and tags
+      # of its action were moved. The list of known weaknesses is still fetched fresh on each run.
+      VERSION: 0.69.3
+      SHA256: 1816b632dfe529869c740c0913e36bd1629cb7688bd5634f4a858c1d57c88b75
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - name: Get Trivy
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 -o trivy.tar.gz "https://github.com/aquasecurity/trivy/releases/download/v$VERSION/trivy_${VERSION}_Linux-64bit.tar.gz"
+          echo "$SHA256  trivy.tar.gz" | sha256sum -c -
+          tar xzf trivy.tar.gz trivy
+      - name: Scan
+        run: |
+          "$RUNNER_TEMP/trivy" fs --quiet --scanners vuln,secret,misconfig --include-dev-deps --format json --output "$RUNNER_TEMP/found.json" .
+          python3 - "$RUNNER_TEMP/found.json" <<'PY'
+          import json, os, sys
+          rows = []
+          for r in json.load(open(sys.argv[1])).get("Results") or []:
+              for v in r.get("Vulnerabilities") or []:
+                  rows.append((v["Severity"], f"{v['PkgName']} {v['InstalledVersion']}", v["VulnerabilityID"], v.get("FixedVersion") or "no fix yet", r["Target"]))
+              for s in r.get("Secrets") or []:  # where it is, never what it is
+                  rows.append(("CRITICAL", "secret", s["RuleID"], "replace it, then remove it", f"{r['Target']}:{s['StartLine']}"))
+              for m in r.get("Misconfigurations") or []:
+                  rows.append((m["Severity"], m["Title"], m["ID"], "see the ID", r["Target"]))
+          order = ["CRITICAL", "HIGH", "MEDIUM", "LOW", "UNKNOWN"]
+          rows.sort(key=lambda r: order.index(r[0]))
+          # Red only for what is serious and can be solved, so that a red mark keeps its meaning.
+          serious = [r for r in rows if r[0] in ("CRITICAL", "HIGH") and r[3] != "no fix yet"]
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as out:
+              out.write(f"## Trivy: {len(rows)} found, {len(serious)} to solve now\n\n")
+              if rows:
+                  out.write("| Severity | What | ID | Solved in | Where |\n|---|---|---|---|---|\n")
+                  out.writelines("| " + " | ".join(str(c).replace("|", "/") for c in r) + " |\n" for r in rows)
+          for r in rows[:10]:
+              print(f"::{'error' if r in serious else 'notice'} title={r[0]}::{r[1]}, {r[2]}, solved in: {r[3]}, {r[4]}")
+          print(f"::notice title=Trivy::{len(rows)} found, {len(serious)} to solve now")
+          sys.exit(bool(serious))
+          PY
