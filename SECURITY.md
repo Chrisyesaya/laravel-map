@@ -10,7 +10,7 @@ issue. The newest release is the one that gets fixes.
 It may be used on code that is not trusted, so:
 
 - It parses PHP and never runs it. The extension also works in a folder that VS Code does not trust.
-- It reads PHP files below the project, `composer.json`, `.env.example`, `config/database.php` and `database/schema`. It
+- It reads PHP files below the project, `composer.json`, `.env.example`, `config/auth.php`, `config/database.php` and `database/schema`. It
   never opens `.env`. A link in the project can lead to PHP files elsewhere on the disk, and those are read as well.
 - It writes only the page that you ask for.
 - It has no code for a network or for starting programs. `test/cli.test.ts` checks the sources for it.

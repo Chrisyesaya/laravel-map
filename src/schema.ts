@@ -111,7 +111,12 @@ export function readSchema(project: Project): { tables: Tables; problems: Proble
         if (Array.isArray(node)) { for (const child of node) visit(child, vars); return; }
         const say = (n: Node) => project.literal(file, n, vars);
         if (node.kind === "assign" && node.left.kind === "variable") vars.set(node.left.name, node.right);
-        if (node.kind === "foreach") { for (const inner of rounds(node, vars)) visit(node.body, inner); return; }
+        if (node.kind === "foreach") { // also over $this->tables, or over what $this->tables() returns
+          const { source } = node, asked = source.kind === "call", place = asked ? source.what : source, name = place.kind === "propertylookup" && place.what.name === "this" ? text(place.offset) : "";
+          const list = !name ? null : asked ? [...walk(method(name)?.body ?? [])].find((n) => n.kind === "return")?.expr : klass.body.filter((n: Node) => n.kind === "propertystatement").flatMap((n: Node) => n.properties).find((p: Node) => text(p.name) === name)?.value;
+          for (const inner of rounds(list ? { ...node, source: list } : node, vars)) visit(node.body, inner);
+          return;
+        }
         if (node.kind === "call") {
           const { root, calls } = chain(node), facade = text(root).split("\\").at(-1), line = node.loc.start.line;
           const connection = calls[0]?.name === "connection" ? say(calls[0].args[0]) ?? usual : usual, call = calls[0]?.name === "connection" ? calls[1] : calls[0];
@@ -379,6 +384,7 @@ export function readRoutes(project: Project): { routes: Route[]; problems: Probl
         if (name === "can" && first) group.middleware.push(["can:" + first, ...given.slice(1).map(say).filter((s) => s !== null)].join(","));
         if ((name === "name" || name === "as") && first) group.name += first;
         if (name === "controller" && first) group.controller = first;
+        if (name === "namespace" && first === null && given[0]?.kind !== "nullkeyword") problems.push({ text: "A route has a namespace that is not written out, so its controllers may be others", file: file.path, line });
         if (name === "namespace" && first) group.namespace = [group.namespace, first].filter(Boolean).join("\\");
       }
     };
