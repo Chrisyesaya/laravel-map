@@ -60,8 +60,7 @@ Found in Akaunting, Invoice Ninja, Pixelfed, Snipe-IT and Solidtime. Each of the
 - Migrations that go through a list of tables in a method or a property.
 - Controllers whose namespace is in a property of the service provider: another controller with the same name was shown.
 - A function that is handed to a package, and uses a table only through another method.
-- Pixelfed could not be read to the end, and now takes half a minute. Invoice Ninja, the largest project that was tried, is
-  still too slow: it had not finished after 14 minutes.
+- Pixelfed could not be read to the end, and now takes half a minute.
 
 Found in Koel, Monica, BookStack, Crater and Firefly III:
 
@@ -103,8 +102,8 @@ Found in Koel, Monica, BookStack, Crater and Firefly III:
 
 ### Changed
 
-- Very large projects are read in about a quarter less time, with the same result: Invoice Ninja in 239 seconds instead of
-  334 on the same machine.
+- Very large projects are read in less time: Invoice Ninja, the largest that was tried, in 205 seconds instead of 334 on the
+  same machine, while more of it is followed.
 - Places in middleware and in constructors of controllers that are not certain are listed once, and no longer counted for
   every API behind them. In `--json` they are `guards`, and `unsureBefore` is their number for one API.
 - `--json` writes one API on each line, and the steps of a repeated helper once.

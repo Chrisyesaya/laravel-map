@@ -185,7 +185,7 @@ No API of these projects failed. In `--json` this is `state`: `complete`, `uncer
   | [Crater](https://github.com/crater-invoice/crater) | `05d5ce2` | 244 | 98 | 128 | 0 | 18 | 2 |
   | [Firefly III](https://github.com/firefly-iii/firefly-iii) | `0c0fd18` | 646 | 374 | 230 | 36 | 6 | 27 |
   | [hi.events](https://github.com/HiEventsDev/hi.events) | `dd22846` | 548 | 200 | 348 | 0 | 0 | 23 |
-  | [Invoice Ninja](https://github.com/invoiceninja/invoiceninja) | `40a67c4` | 671 | 131 | 424 | 114 | 2 | 253 |
+  | [Invoice Ninja](https://github.com/invoiceninja/invoiceninja) | `40a67c4` | 671 | 130 | 426 | 113 | 2 | 205 |
   | [Koel](https://github.com/koel/koel) | `4f8753e` | 307 | 37 | 245 | 0 | 25 | 5 |
   | [Laravel.io](https://github.com/laravelio/laravel.io) | `b9f773b` | 67 | 43 | 24 | 0 | 0 | 1 |
   | [Lychee](https://github.com/LycheeOrg/Lychee) | `0ce4e9e` | 439 | 149 | 290 | 0 | 0 | 6 |
@@ -194,8 +194,8 @@ No API of these projects failed. In `--json` this is `state`: `complete`, `uncer
   | [Snipe-IT](https://github.com/grokability/snipe-it) | `4e27cce` | 763 | 310 | 443 | 1 | 9 | 19 |
   | [Solidtime](https://github.com/solidtime-io/solidtime) | `b4ee40a` | 116 | 92 | 24 | 0 | 0 | 2 |
 
-  Measured on two cores of an Intel Xeon. Invoice Ninja needs about 3.8 GB of memory, the others at most 1.2 GB; its row is
-  from a version of earlier that day. The version after it follows more, and had not finished this project after 14 minutes. Most of
+  Measured on two cores of an Intel Xeon. Invoice Ninja needs about 4 GB of memory, Pixelfed and Coolify up to
+  1.4 GB, and the others at most 0.6 GB. Most of
   what is not certain has its answer outside the project: relations that can lead to any table, and methods that a model
   gets from a package.
 

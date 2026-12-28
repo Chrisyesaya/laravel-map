@@ -130,6 +130,8 @@ const cases: [name: string, body: string, expected: string, files?: Record<strin
   ["$post->views++", "$p = Post::lockForUpdate()->find(1); $p->views++; $p->save(); return 1;", "posts r:id,views w:views"],
   ["+=, .= and ??= on a column", "$p = Post::find(1); $p->views += 2; $p->title .= 'x'; $p->status ??= 1; $p->save(); return 1;", "posts r:id,status,title,views w:status,title,views"],
   ["a column of $post->user, saved later", "$p = Post::find(1); $p->user->name = 'x'; $p->user->save(); return 1;", "posts r:id,user_id | users r:id w:name"],
+  ["a method that is called again after a column of $post->user was set", "$p = Post::find(1); $this->keep($p); $p->user->name = 'x'; $this->keep($p); return 1; } private function keep($p) { $p->user->save();", "posts r:id,user_id | users r:id w:name"],
+  ["a method that is called again after more was loaded", "$p = Post::find(1); $this->look($p); $p->load('user.posts'); $this->look($p); return 1; } private function look($p) { return $p->user->posts->first()->title;", "posts r:id,title,user_id | users r:id"],
   ["two traits with the same method", "return (new Ab)->go();", "posts", { [C + "Ab.php"]: "class Ab { use A1, B1 { A1::go insteadof B1; B1::go as other; } }", [C + "A1.php"]: "trait A1 { public function go() { return $this->other(); } }", [C + "B1.php"]: "trait B1 { public function go() { return Post::count(); } }" }],
   ["pluck() through a relation", "return Post::with('comments')->get()->pluck('comments.*.body');", "comments r:body,post_id | posts"],
   ["data_get()", "return data_get(Post::first(), 'user.name');", "posts r:user_id | users r:id,name"],
