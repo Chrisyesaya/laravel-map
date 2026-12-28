@@ -194,3 +194,12 @@ test("names of tables, as Laravel makes them from a model", () => {
   const words = "configs:configs address:addresses user_status:user_statuses category:categories quiz:quizzes hero:heroes photo:photos leaf:leaves analysis:analyses criterion:criteria campus:campuses gas:gases media:media staff:staff day:days shelf:shelves person:people order_item:order_items money:money bus:buses";
   for (const [one, many] of words.split(" ").map((w) => w.split(":"))) assert.equal(plural(one), many);
 });
+
+test("routes that a macro or a function makes", () => {
+  const { apis, problems } = project({ "routes/api.php": `Route::macro('crud', function ($name, $class) { Route::prefix($name)->group(function () use ($class) { Route::get('/', [$class, 'index']); Route::post('/', [$class, 'store']); }); });
+    function report(string $class) { Route::get('/report', [$class, 'index']); }
+    Route::prefix('v1')->group(function () { Route::crud('posts', \\App\\Http\\Controllers\\X::class); report(\\App\\Http\\Controllers\\X::class); }); Route::livewire('/x', 'counter');`,
+    [`${C}X.php`]: "class X { public function index() { return Post::count(); } public function store() { return 1; } }" });
+  assert.deepEqual(apis.map((a) => `${a.id} ${show(a)}`), ["GET /api/v1/posts posts", "POST /api/v1/posts ", "GET /api/v1/report posts"]);
+  assert.deepEqual(problems.map((p) => p.text), ["Route::livewire() is not known here, so routes that it may make are not listed"]);
+});

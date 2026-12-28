@@ -149,7 +149,7 @@ Before you delete a table or a column, search the code for its name as well.
 
 Each of these runs with `npm test` or `npm run bench`, so you can check it.
 
-- Over 170 small projects ask one question each, such as "which tables does a query inside `whereIn` read?". The
+- Over 380 small projects ask one question each, such as "which tables does a query inside `whereIn` read?". The
   expected answers were worked out from the PHP, not copied from the output.
 - The benchmark makes projects whose right answer is known, with a repository, a service, a job and five APIs for
   each model. Read and changed columns have to match exactly:
@@ -168,7 +168,7 @@ Each of these runs with `npm test` or `npm run bench`, so you can check it.
 
 ### On real projects
 
-Ten open source projects were read on 25 December 2026, each at one commit. An API is in one of these groups:
+Fourteen open source projects were read on 28 December 2026, each at one commit. An API is in one of these groups:
 
 - *complete*: no place in its own code is marked. This does not promise that nothing is missing, see below.
 - *not certain*: at least one place is marked.
@@ -179,18 +179,23 @@ No API of these projects failed. In `--json` this is `state`: `complete`, `uncer
 
   | project | commit | APIs | complete | not certain | cut | no method | seconds |
   |---|---|---|---|---|---|---|---|
-  | [Akaunting](https://github.com/akaunting/akaunting) | `3ca1add` | 582 | 105 | 391 | 0 | 86 | 4 |
-  | [BookStack](https://github.com/BookStackApp/BookStack) | `173fd86` | 347 | 151 | 196 | 0 | 0 | 4 |
+  | [Akaunting](https://github.com/akaunting/akaunting) | `3ca1add` | 582 | 106 | 390 | 0 | 86 | 4 |
+  | [BookStack](https://github.com/BookStackApp/BookStack) | `173fd86` | 347 | 160 | 187 | 0 | 0 | 4 |
+  | [Coolify](https://github.com/coollabsio/coolify) | `a7ead9e` | 646 | 118 | 496 | 32 | 0 | 67 |
   | [Crater](https://github.com/crater-invoice/crater) | `05d5ce2` | 244 | 98 | 128 | 0 | 18 | 2 |
-  | [Firefly III](https://github.com/firefly-iii/firefly-iii) | `0c0fd18` | 646 | 372 | 232 | 36 | 6 | 36 |
-  | [Invoice Ninja](https://github.com/invoiceninja/invoiceninja) | `40a67c4` | 671 | 130 | 427 | 112 | 2 | 323 |
-  | [Koel](https://github.com/koel/koel) | `4f8753e` | 307 | 37 | 245 | 0 | 25 | 3 |
-  | [Monica](https://github.com/monicahq/monica) | `62f5d4c` | 1179 | 786 | 393 | 0 | 0 | 10 |
-  | [Pixelfed](https://github.com/pixelfed/pixelfed) | `b8ed3fe` | 1306 | 371 | 928 | 7 | 0 | 36 |
-  | [Snipe-IT](https://github.com/grokability/snipe-it) | `4e27cce` | 763 | 297 | 457 | 0 | 9 | 18 |
-  | [Solidtime](https://github.com/solidtime-io/solidtime) | `b4ee40a` | 116 | 92 | 24 | 0 | 0 | 1 |
+  | [Firefly III](https://github.com/firefly-iii/firefly-iii) | `0c0fd18` | 646 | 374 | 230 | 36 | 6 | 27 |
+  | [hi.events](https://github.com/HiEventsDev/hi.events) | `dd22846` | 548 | 200 | 348 | 0 | 0 | 23 |
+  | [Invoice Ninja](https://github.com/invoiceninja/invoiceninja) | `40a67c4` | 671 | 131 | 424 | 114 | 2 | 253 |
+  | [Koel](https://github.com/koel/koel) | `4f8753e` | 307 | 37 | 245 | 0 | 25 | 5 |
+  | [Laravel.io](https://github.com/laravelio/laravel.io) | `b9f773b` | 67 | 43 | 24 | 0 | 0 | 1 |
+  | [Lychee](https://github.com/LycheeOrg/Lychee) | `0ce4e9e` | 439 | 149 | 290 | 0 | 0 | 6 |
+  | [Monica](https://github.com/monicahq/monica) | `62f5d4c` | 1179 | 796 | 383 | 0 | 0 | 11 |
+  | [Pixelfed](https://github.com/pixelfed/pixelfed) | `b8ed3fe` | 1306 | 373 | 926 | 7 | 0 | 29 |
+  | [Snipe-IT](https://github.com/grokability/snipe-it) | `4e27cce` | 763 | 310 | 443 | 1 | 9 | 19 |
+  | [Solidtime](https://github.com/solidtime-io/solidtime) | `b4ee40a` | 116 | 92 | 24 | 0 | 0 | 2 |
 
-  Measured on two cores of an Intel Xeon. Invoice Ninja needs about 3.4 GB of memory, the others at most 1.2 GB. Most of
+  Measured on two cores of an Intel Xeon. Invoice Ninja needs about 3.8 GB of memory, the others at most 1.2 GB; its row is
+  from a version of earlier that day, which followed less, so expect it to take longer now. Most of
   what is not certain has its answer outside the project: relations that can lead to any table, and methods that a model
   gets from a package.
 
@@ -206,6 +211,7 @@ large APIs only the main tables were compared, not every column.
   | Akaunting, Pixelfed, Snipe-IT, Solidtime | Only APIs without *Not certain* | 32 | 7 | 7 |
   | | Again, after fixing those | 32 | 1 | 1 |
   | Firefly III, Invoice Ninja | Only APIs without *Not certain* | 16 | 2 | 2 |
+  | hi.events, Lychee, Laravel.io, Koel | Only APIs without *Not certain*, after many fixes on 28 December | 12 | 1 | 1 |
 
 Each cause was fixed and has a test, apart from one map that says *Not certain*: `getCoverArt` of Koel, where the class of
 a model is worked out from the name of another class. A few APIs were drawn in two samples. Since every sample still

@@ -3,7 +3,7 @@
 ## 1.0.0
 
 Maps of 0.3.0 can miss tables without a warning, against what it promised. This was found by reading five open source
-projects, then five more, and then four.
+projects, then five more, and then four. The first list below was completed by comparing maps with the PHP of all of them.
 
 ### Fixed
 
@@ -11,6 +11,7 @@ Found in hi.events, Lychee, Coolify and Laravel.io:
 
 - Routes made with `$router`, `app('router')` or a parameter of that type. In hi.events 3 of 548 APIs were listed, without
   a warning. Routes that are made with something else now give a message.
+- Routes that a function or a `Route::macro()` of the project makes. A macro of a package gives a message.
 - A function that is kept before it is used, as in `where($this->condition)` and `join('comments', $on)`: its columns were
   left out in silence.
 - Columns that `creating()`, `saving()` or `updating()` sets on the row, as in `$model->uuid = ...`. In Monica this left out a
