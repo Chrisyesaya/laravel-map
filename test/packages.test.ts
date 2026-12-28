@@ -80,3 +80,37 @@ for (const [method, trait, inside, expected] of UI) test(`${method}() of laravel
   assert.equal(show(one), expected);
   assert.deepEqual(unreached, []);
 });
+
+const withTokens = (of: string) => ({ "app/Models/User.php": `class User extends \\Illuminate\\Foundation\\Auth\\User { use \\Laravel\\${of}\\HasApiTokens; }` });
+const TOKENS: [title: string, of: string, body: string, expected: string][] = [
+  ["the token of this request", "Sanctum", "$request->user()->currentAccessToken()->delete(); return 1;", "personal_access_tokens r:id d"],
+  ["the tokens of the user", "Sanctum", "$request->user()->tokens()->where('id', 1)->delete(); return 1;", "personal_access_tokens r:id,tokenable_id,tokenable_type d"],
+  ["the model of a token", "Sanctum", "return \\Laravel\\Sanctum\\PersonalAccessToken::where('name', 'x')->get();", "personal_access_tokens r:name"],
+  ["the token of this request", "Passport", "$request->user()->token()->revoke(); return 1;", "oauth_access_tokens r:id w:revoked"],
+  ["the tokens of the user", "Passport", "return $request->user()->tokens;", "oauth_access_tokens r:user_id"],
+  ["the clients of the user", "Passport", "return $request->user()->clients()->get();", "oauth_clients r:user_id"],
+  ["a new token", "Passport", "return $request->user()->createToken('x')->accessToken;", "oauth_access_tokens w:client_id,expires_at,id,name,revoked,scopes,user_id | oauth_clients r:id,revoked"],
+  ["a model of it", "Passport", "\\Laravel\\Passport\\RefreshToken::whereIn('access_token_id', [1])->delete(); return 1;", "oauth_refresh_tokens r:access_token_id d"],
+];
+for (const [title, of, body, expected] of TOKENS) test(`${of}: ${title}`, () => {
+  const one = api(body, withTokens(of));
+  assert.equal(show(one), expected, flat(one.steps).filter((s) => s.kind === "unsure").map((s) => s.text).join());
+});
+
+test("a model of a package that is not described is said, also when the project does not have its own class", () => {
+  assert.deepEqual(flat(api("return \\Spatie\\Permission\\Models\\Role::where('name', 1)->first()->name;").steps).filter((s) => s.kind === "unsure").map((s) => s.text), ["Role belongs to a package, and where() may use a table of it"]);
+  assert.match(flat(api("return \\App\\Models\\Gone::first();").steps).find((s) => s.kind === "unsure")!.text, /^App\\Models\\Gone was not found in the project/);
+  for (const quiet of ["\\Carbon\\Carbon::create(1)", "\\Vendor\\X::first()", "\\Illuminate\\Support\\Facades\\Redis::get('x')", "\\Stripe\\Customer::create([])"]) assert.equal(show(api(`return ${quiet};`)), "", quiet);
+});
+
+const KINDS: [title: string, body: string, expected: string][] = [
+  ["inside the condition", "$x = foo(); if ($x instanceof Post) return $x->title; return $x->name;", "posts r:title"],
+  ["below a condition that leaves", "$x = foo(); if (! $x instanceof Post) return 1; return $x->title;", "posts r:title"],
+  ["below a condition that skips a round", "foreach (foo() as $x) { if (! $x instanceof Post) continue; $x->delete(); } return 1;", "posts r:id d"],
+  ["in the rest of the condition, and in a short one", "$x = foo(); if ($x instanceof Post && $x->title) return 1; return $x instanceof User ? $x->name : 1;", "posts r:title | users r:name"],
+  ["in match (true)", "$x = foo(); return match (true) { $x instanceof Post => $x->title, $x instanceof User => $x->name, default => 1 };", "posts r:title | users r:name"],
+  ["one of two models", "$x = $request->a ? Post::first() : User::first(); if ($x instanceof Post) return $x->title; return $x->name;", "posts r:title | users r:name"],
+  ["nothing runs below a condition that always leaves", "$x = User::first(); if (! $x instanceof Post) { throw new \\Exception; } Tag::count(); return 1;", "users"],
+  ["any model at all stays uncertain", "$x = foo(); if ($x instanceof \\Illuminate\\Database\\Eloquent\\Model) $x->delete(); return 1;", "?"],
+];
+for (const [title, body, expected] of KINDS) test(`what instanceof says: ${title}`, () => assert.equal(show(api(body)), expected));

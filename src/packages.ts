@@ -199,4 +199,107 @@ class UniqueEloquent {
   }
 }
 ` },
+  // https://github.com/laravel/sanctum
+  "Laravel\\Sanctum\\HasApiTokens": { place: "vendor/laravel/sanctum", code: SANCTUM() },
+  "Laravel\\Sanctum\\PersonalAccessToken": { place: "vendor/laravel/sanctum", code: SANCTUM() },
 };
+
+const PASSPORT = `<?php
+namespace Laravel\\Passport;
+
+class Token extends \\Illuminate\\Database\\Eloquent\\Model {
+  protected $table = 'oauth_access_tokens';
+  protected $guarded = [];
+  public function client() { return $this->belongsTo(Client::class, 'client_id'); }
+  public function user() { return $this->belongsTo(\\Illuminate\\Foundation\\Auth\\User::class, 'user_id'); }
+  public function refreshToken() { return $this->hasOne(RefreshToken::class, 'access_token_id'); }
+  public function can($scope) { return in_array($scope, $this->scopes); }
+  public function cant($scope) { return ! $this->can($scope); }
+  public function revoke() { return $this->forceFill(['revoked' => true])->save(); }
+}
+class RefreshToken extends \\Illuminate\\Database\\Eloquent\\Model {
+  protected $table = 'oauth_refresh_tokens';
+  protected $guarded = [];
+  public $timestamps = false;
+  public function accessToken() { return $this->belongsTo(Token::class, 'access_token_id'); }
+  public function revoke() { return $this->forceFill(['revoked' => true])->save(); }
+}
+class AuthCode extends \\Illuminate\\Database\\Eloquent\\Model {
+  protected $table = 'oauth_auth_codes';
+  protected $guarded = [];
+  public $timestamps = false;
+  public function client() { return $this->belongsTo(Client::class, 'client_id'); }
+}
+class Client extends \\Illuminate\\Database\\Eloquent\\Model {
+  protected $table = 'oauth_clients';
+  protected $guarded = [];
+  protected $hidden = ['secret'];
+  public function user() { return $this->belongsTo(\\Illuminate\\Foundation\\Auth\\User::class, 'user_id'); }
+  public function owner() { return $this->morphTo('owner'); }
+  public function tokens() { return $this->hasMany(Token::class, 'client_id'); }
+  public function authCodes() { return $this->hasMany(AuthCode::class, 'client_id'); }
+}
+class AccessToken {
+  public function can($scope) { return true; }
+  public function cant($scope) { return false; }
+  public function transient() { return false; }
+  public function revoke() { return Token::query()->whereKey($this->id)->update(['revoked' => true]); }
+  public function __call($method, $arguments) { return Token::query()->find($this->id)->{$method}(...$arguments); }
+}
+class PersonalAccessTokenResult { public $accessToken = 'text'; }
+class ClientRepository {
+  public function find($id) { return Client::query()->find($id); }
+  public function findActive($id) { return Client::where('revoked', false)->find($id); }
+  public function regenerateSecret(Client $client) { return $client->forceFill(['secret' => 'x'])->save(); }
+  public function delete(Client $client) {
+    foreach ($client->tokens()->with('refreshToken')->get() as $token) { $token->refreshToken->revoke(); $token->revoke(); }
+    $client->forceFill(['revoked' => true])->save();
+  }
+}
+trait HasApiTokens {
+  public function clients() { return $this->hasMany(Client::class, 'user_id'); }
+  public function oauthApps() { return $this->morphMany(Client::class, 'owner'); }
+  public function tokens() { return $this->hasMany(Token::class, 'user_id'); }
+  public function token() { return new AccessToken; }
+  public function currentAccessToken() { return new AccessToken; }
+  public function tokenCan($scope) { return true; }
+  public function tokenCant($scope) { return false; }
+  public function withAccessToken($token) { return $this; }
+  public function createToken($name, array $scopes = []) {
+    $client = Client::where('revoked', false)->first();
+    Token::create(['id' => 'x', 'user_id' => $this->getKey(), 'client_id' => $client->id, 'name' => $name, 'scopes' => $scopes, 'revoked' => false, 'expires_at' => 'x']);
+    return new PersonalAccessTokenResult;
+  }
+}
+`;
+for (const name of ["Token", "RefreshToken", "AuthCode", "Client", "AccessToken", "ClientRepository", "HasApiTokens"]) PACKAGES[`Laravel\\Passport\\${name}`] = { place: "vendor/laravel/passport", code: PASSPORT };
+
+function SANCTUM(): string {
+  return `<?php
+namespace Laravel\\Sanctum;
+
+class PersonalAccessToken extends \\Illuminate\\Database\\Eloquent\\Model {
+  protected $fillable = ['name', 'token', 'abilities', 'expires_at'];
+  protected $hidden = ['token'];
+  public function tokenable() { return $this->morphTo('tokenable'); }
+  public static function findToken($token) { return static::where('token', $token)->first(); }
+  public function can($ability) { return true; }
+  public function cant($ability) { return false; }
+}
+class NewAccessToken {
+  public $accessToken;
+  public $plainTextToken = 'text';
+  public function __construct($accessToken) { $this->accessToken = $accessToken; }
+}
+trait HasApiTokens {
+  public function tokens() { return $this->morphMany(PersonalAccessToken::class, 'tokenable'); }
+  public function tokenCan($ability) { return true; }
+  public function tokenCant($ability) { return false; }
+  public function createToken($name, array $abilities = ['*'], $expiresAt = null) {
+    return new NewAccessToken($this->tokens()->create(['name' => 'x', 'token' => 'x', 'abilities' => 'x', 'expires_at' => $expiresAt]));
+  }
+  public function currentAccessToken() { return new PersonalAccessToken; }
+  public function withAccessToken($token) { return $this; }
+}
+`;
+}
