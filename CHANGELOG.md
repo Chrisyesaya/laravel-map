@@ -18,6 +18,9 @@ Found in hi.events, Lychee, Coolify and Laravel.io:
 - What a model does by itself after `updateOrCreate()`, `firstOrCreate()`, `destroy()`, `restore()`, and `save()` on a
   relation.
 - Columns of a new row that come from `$attributes`, `HasUuids` or `HasUlids`.
+- Names of tables are now made from models by the rules of Laravel itself. `Configs`, `SongAnalysis` and `Media` led to
+  tables that do not exist, such as `configses`, in all 439 APIs of Lychee.
+- `a IS DISTINCT FROM b` in SQL: the column after it was shown as a table.
 - Migrations whose table names are constants, lists of constants or arguments of a method of their own, and tables in a
   file of SQL that a migration runs.
 - Named arguments after a spread list, and properties of an interface: the whole file could not be read.
