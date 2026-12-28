@@ -2,6 +2,7 @@
 // The code here is written anew, as small as possible. The expected answers were worked out from the PHP.
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { plural } from "../src/project.ts";
 import { api, project, show } from "./build.ts";
 
 const C = "app/Http/Controllers/", E = "use Illuminate\\Database\\Eloquent\\Model; ";
@@ -106,4 +107,9 @@ test("PHP that the parser does not know: names after a spread list, and properti
     [`${C}X.php`]: "class X implements Shown { public ?string $title = null; public string|int $id = 1; public function go(...$all) { return $this->count(...[1], by: Post::count()); } private function count($a, $by) { return Comment::count(); } }" });
   assert.deepEqual(problems, []);
   assert.equal(show(apis[0]), "comments | posts");
+});
+
+test("names of tables, as Laravel makes them from a model", () => {
+  const words = "configs:configs address:addresses user_status:user_statuses category:categories quiz:quizzes hero:heroes photo:photos leaf:leaves analysis:analyses criterion:criteria campus:campuses gas:gases media:media staff:staff day:days shelf:shelves person:people order_item:order_items money:money bus:buses";
+  for (const [one, many] of words.split(" ").map((w) => w.split(":"))) assert.equal(plural(one), many);
 });
