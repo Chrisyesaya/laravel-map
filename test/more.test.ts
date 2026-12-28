@@ -205,3 +205,11 @@ test("routes that a macro or a function makes", () => {
   assert.deepEqual(apis.map((a) => `${a.id} ${show(a)}`), ["GET /api/v1/posts posts", "POST /api/v1/posts ", "GET /api/v1/report posts"]);
   assert.deepEqual(problems.map((p) => p.text), ["Route::livewire() is not known here, so routes that it may make are not listed"]);
 });
+
+test("code that is written to keep the reader busy", () => {
+  const begin = performance.now(), R = "class R extends \\Illuminate\\Http\\Resources\\Json\\JsonResource { public function toArray($r) { return ['t' => $this->title]; } }";
+  const one = (between: string) => show(api("return new R(cache('x'));", { [`${C}R.php`]: `/** @mixin Post */ ${between} ${R}` }));
+  assert.equal(one("#[A]#[B(1)] #[C]\n#[D]\n"), "posts r:title");
+  one(`${"#[A]".repeat(400)} function f() {} `); // each attribute more used to double the time
+  assert.ok(performance.now() - begin < 10_000);
+});

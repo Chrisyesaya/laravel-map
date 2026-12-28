@@ -62,6 +62,11 @@ Found in Akaunting, Invoice Ninja, Pixelfed, Snipe-IT and Solidtime. Each of the
 - A function that is handed to a package, and uses a table only through another method.
 - Pixelfed could not be read to the end, and now takes half a minute.
 
+Found with CodeQL:
+
+- A file could be written so that reading it never ended, with many attributes behind `@mixin`. This matters when you read code
+  that you do not trust.
+
 Found in Koel, Monica, BookStack, Crater and Firefly III:
 
 - `parent::save()`, `parent::delete()`, `parent::query()` and others in a model were left out in silence.
