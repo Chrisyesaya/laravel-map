@@ -1,8 +1,9 @@
 // What some packages do that many projects build on, described in PHP of our own and only as far as tables are concerned.
 // Code in vendor is not read. A project that builds on one of these is followed through the description instead.
 
-/** The name of a class or trait, with the place that is named for it and its description. */
-export const PACKAGES: Record<string, { place: string; code: string }> = {
+/** The name of a class or trait, with the place that is named for it and its description. A description with a file of
+ * settings uses the names of that file for {such} words, or the names after the colon. */
+export const PACKAGES: Record<string, { place: string; code: string; settings?: string; /** Needed as soon as composer.json asks for this, because of its functions. */ composer?: string }> = {
   // https://github.com/andersao/l5-repository
   "Prettus\\Repository\\Eloquent\\BaseRepository": { place: "vendor/prettus/l5-repository", code: `<?php
 namespace Prettus\\Repository\\Eloquent;
@@ -273,6 +274,222 @@ trait HasApiTokens {
 }
 `;
 for (const name of ["Token", "RefreshToken", "AuthCode", "Client", "AccessToken", "ClientRepository", "HasApiTokens"]) PACKAGES[`Laravel\\Passport\\${name}`] = { place: "vendor/laravel/passport", code: PASSPORT };
+
+// https://github.com/spatie/laravel-permission
+const PERMISSION = `<?php
+namespace Spatie\\Permission\\Models;
+use Illuminate\\Support\\Facades\\Cache;
+
+trait Named {
+  public static function findByName($name, $guardName = null) { return static::where('name', $name)->where('guard_name', 'web')->first(); }
+  public static function findById($id, $guardName = null) { return static::whereKey($id)->where('guard_name', 'web')->first(); }
+  public static function findOrCreate($name, $guardName = null) { return static::findByName($name) ?: static::query()->create(['name' => $name, 'guard_name' => 'web']); }
+  public static function create(array $attributes = []) {
+    static::findByName('x');
+    return static::query()->create($attributes + ['guard_name' => 'web']);
+  }
+}
+class Role extends \\Illuminate\\Database\\Eloquent\\Model {
+  use Named;
+  use \\Spatie\\Permission\\Traits\\HasPermissions;
+  protected $table = '{roles}';
+  protected $guarded = [];
+  public function permissions() { return $this->belongsToMany({permission:\\Spatie\\Permission\\Models\\Permission}::class, '{role_has_permissions}', '{role_pivot_key:role_id}', '{permission_pivot_key:permission_id}'); }
+  public function users() { return $this->morphedByMany(\\Illuminate\\Foundation\\Auth\\User::class, 'model', '{model_has_roles}', '{role_pivot_key:role_id}', '{model_morph_key:model_id}'); }
+  public function hasPermissionTo($permission, $guardName = null) {
+    {permission:\\Spatie\\Permission\\Models\\Permission}::known($permission);
+    return $this->loadMissing('permissions')->permissions->contains('id', 1);
+  }
+}
+class Permission extends \\Illuminate\\Database\\Eloquent\\Model {
+  use Named;
+  use \\Spatie\\Permission\\Traits\\HasRoles;
+  protected $table = '{permissions}';
+  protected $guarded = [];
+  // The package keeps every permission in the cache, with its roles.
+  public static function known($permission) { return Cache::remember('permissions', 86400, fn () => static::with('roles')->get()->map(fn ($one) => [$one->id, $one->name, $one->guard_name])); }
+  public static function findByName($name, $guardName = null) { static::known($name); return new static; }
+  public static function findById($id, $guardName = null) { static::known($id); return new static; }
+  public function roles() { return $this->belongsToMany({role:\\Spatie\\Permission\\Models\\Role}::class, '{role_has_permissions}', '{permission_pivot_key:permission_id}', '{role_pivot_key:role_id}'); }
+  public function users() { return $this->morphedByMany(\\Illuminate\\Foundation\\Auth\\User::class, 'model', '{model_has_permissions}', '{permission_pivot_key:permission_id}', '{model_morph_key:model_id}'); }
+}
+`, PERMISSION_TRAITS = `<?php
+namespace Spatie\\Permission\\Traits;
+
+trait HasRoles {
+  use HasPermissions;
+  public static function bootHasRoles() { static::deleting(function ($model) { $model->roles()->detach(); }); }
+  public function roles() { return $this->morphToMany({role:\\Spatie\\Permission\\Models\\Role}::class, 'model', '{model_has_roles}', '{model_morph_key:model_id}', '{role_pivot_key:role_id}'); }
+  public function scopeRole($query, $roles, $guard = null, $without = false) {
+    {role:\\Spatie\\Permission\\Models\\Role}::findByName($roles);
+    return $query->whereHas('roles', fn ($q) => $q->whereIn('{roles}.id', [1]));
+  }
+  public function scopeWithoutRole($query, $roles, $guard = null) { return $this->scopeRole($query, $roles); }
+  public function assignRole(...$roles) {
+    {role:\\Spatie\\Permission\\Models\\Role}::findByName('x');
+    $this->roles->map(fn ($role) => $role->id);
+    $this->roles()->attach([1]);
+    return $this;
+  }
+  public function removeRole(...$role) { {role:\\Spatie\\Permission\\Models\\Role}::findByName('x'); $this->roles()->detach([1]); return $this; }
+  public function syncRoles(...$roles) { $this->roles()->detach(); return $this->assignRole($roles); }
+  public function hasRole($roles, $guard = null) { return $this->loadMissing('roles')->roles->contains('name', $roles); }
+  public function hasAnyRole(...$roles) { return $this->hasRole($roles); }
+  public function hasAllRoles($roles, $guard = null) { return $this->hasRole($roles); }
+  public function hasExactRoles($roles, $guard = null) { return $this->hasRole($roles); }
+  public function getRoleNames() { return $this->loadMissing('roles')->roles->pluck('name'); }
+}
+trait HasPermissions {
+  public static function bootHasPermissions() { static::deleting(function ($model) { $model->permissions()->detach(); }); }
+  public function permissions() { return $this->morphToMany({permission:\\Spatie\\Permission\\Models\\Permission}::class, 'model', '{model_has_permissions}', '{model_morph_key:model_id}', '{permission_pivot_key:permission_id}'); }
+  public function scopePermission($query, $permissions, $without = false) {
+    {permission:\\Spatie\\Permission\\Models\\Permission}::known($permissions);
+    return $query->where(fn ($q) => $q->whereHas('permissions', fn ($p) => $p->whereIn('{permissions}.id', [1]))->orWhereHas('roles', fn ($r) => $r->whereIn('{roles}.id', [1])));
+  }
+  public function scopeWithoutPermission($query, $permissions) { return $this->scopePermission($query, $permissions); }
+  public function hasDirectPermission($permission) {
+    {permission:\\Spatie\\Permission\\Models\\Permission}::known($permission);
+    return $this->loadMissing('permissions')->permissions->contains('id', 1);
+  }
+  public function hasPermissionTo($permission, $guardName = null) { return $this->hasDirectPermission($permission) || $this->hasRole($permission); }
+  public function checkPermissionTo($permission, $guardName = null) { return $this->hasPermissionTo($permission); }
+  public function hasAnyPermission(...$permissions) { return $this->hasPermissionTo($permissions); }
+  public function hasAllPermissions(...$permissions) { return $this->hasPermissionTo($permissions); }
+  public function hasAnyDirectPermission(...$permissions) { return $this->hasDirectPermission($permissions); }
+  public function hasAllDirectPermissions(...$permissions) { return $this->hasDirectPermission($permissions); }
+  public function getDirectPermissions() { return $this->permissions; }
+  public function getPermissionsViaRoles() { return $this->loadMissing('roles', 'roles.permissions')->roles->flatMap(fn ($role) => $role->permissions); }
+  public function getAllPermissions() { $this->getPermissionsViaRoles(); return $this->permissions; }
+  public function getPermissionNames() { return $this->permissions->pluck('name'); }
+  public function givePermissionTo(...$permissions) {
+    {permission:\\Spatie\\Permission\\Models\\Permission}::known($permissions);
+    $this->permissions->map(fn ($permission) => $permission->id);
+    $this->permissions()->attach([1]);
+    return $this;
+  }
+  public function revokePermissionTo($permission) { {permission:\\Spatie\\Permission\\Models\\Permission}::known($permission); $this->permissions()->detach([1]); return $this; }
+  public function syncPermissions(...$permissions) { $this->permissions()->detach(); return $this->givePermissionTo($permissions); }
+}
+`;
+const checks = (space: string) => `<?php
+namespace Spatie\\Permission\\${space};
+use Illuminate\\Support\\Facades\\Auth;
+
+class RoleMiddleware { public function handle($request, $next, $role, $guard = null) { Auth::user()->hasRole($role); return $next($request); } }
+class PermissionMiddleware { public function handle($request, $next, $permission, $guard = null) { Auth::user()->hasPermissionTo($permission); return $next($request); } }
+class RoleOrPermissionMiddleware { public function handle($request, $next, $role, $guard = null) { Auth::user()->hasPermissionTo($role); return $next($request); } }
+`;
+for (const [names, code] of [
+  [["Models\\Role", "Models\\Permission"], PERMISSION],
+  [["Traits\\HasRoles", "Traits\\HasPermissions"], PERMISSION_TRAITS],
+  ...["Middleware", "Middlewares"].map((space) => [["Role", "Permission", "RoleOrPermission"].map((n) => `${space}\\${n}Middleware`), checks(space)]),
+] as [string[], string][]) for (const name of names) PACKAGES[`Spatie\\Permission\\${name}`] = { place: "vendor/spatie/laravel-permission", code, settings: "config/permission.php" };
+
+// https://github.com/spatie/laravel-activitylog
+const activity = (space: string) => `<?php
+namespace Spatie\\Activitylog\\${space} {
+  trait CausesActivity { public function ${space === "Traits" ? "actions" : "activitiesAsCauser"}() { return $this->morphMany({activity_model:\\Spatie\\Activitylog\\Models\\Activity}::class, 'causer'); } }
+  trait LogsActivity {
+    public static function bootLogsActivity() {
+      static::created(fn ($model) => (new \\Spatie\\Activitylog\\ActivityLogger)->performedOn($model)->log('created'));
+      static::updated(fn ($model) => (new \\Spatie\\Activitylog\\ActivityLogger)->performedOn($model)->log('updated'));
+      static::deleted(fn ($model) => (new \\Spatie\\Activitylog\\ActivityLogger)->performedOn($model)->log('deleted'));
+    }
+    public function ${space === "Traits" ? "activities" : "activitiesAsSubject"}() { return $this->morphMany({activity_model:\\Spatie\\Activitylog\\Models\\Activity}::class, 'subject'); }
+    public function disableLogging() { return $this; }
+    public function enableLogging() { return $this; }
+  }
+  trait HasActivity { use CausesActivity, LogsActivity; public function activities() { return $this->morphMany({activity_model:\\Spatie\\Activitylog\\Models\\Activity}::class, 'subject'); } }
+}
+`;
+const ACTIVITY = `<?php
+namespace Spatie\\Activitylog\\Models {
+  class Activity extends \\Illuminate\\Database\\Eloquent\\Model {
+    protected $table = '{table_name:activity_log}';
+    public $guarded = [];
+    public function subject() { return $this->morphTo(); }
+    public function causer() { return $this->morphTo(); }
+    public function scopeInLog($query, ...$names) { return $query->whereIn('log_name', $names); }
+    public function scopeCausedBy($query, $causer) { return $query->where('causer_type', 'x')->where('causer_id', $causer->getKey()); }
+    public function scopeForSubject($query, $subject) { return $query->where('subject_type', 'x')->where('subject_id', $subject->getKey()); }
+    public function scopeForEvent($query, $event) { return $query->where('event', $event); }
+    public function getExtraProperty($name, $default = null) { return $this->properties; }
+    public function getProperty($name, $default = null) { return $this->properties; }
+  }
+}
+namespace Spatie\\Activitylog {
+  class ActivityLogger {
+    public function __call($method, $arguments) { return $this; }
+    public function withoutLogging($callback) { return $callback(); }
+    public function log($description) {
+      return {activity_model:\\Spatie\\Activitylog\\Models\\Activity}::create(['log_name' => 'x', 'description' => $description, 'subject_type' => 'x', 'subject_id' => 1, 'causer_type' => 'x', 'causer_id' => 1, 'event' => 'x', 'properties' => []]);
+    }
+  }
+}
+`;
+for (const [name, code] of [
+  ["Models\\Activity", ACTIVITY], ["ActivityLogger", ACTIVITY], ["activity", "<?php\nfunction activity($logName = null) { return new \\Spatie\\Activitylog\\ActivityLogger; }"],
+  ...["Traits", "Models\\Concerns"].flatMap((space) => ["LogsActivity", "CausesActivity", "HasActivity"].map((t) => [`${space}\\${t}`, activity(space)])),
+]) PACKAGES[`Spatie\\Activitylog\\${name}`] = { place: "vendor/spatie/laravel-activitylog", code, settings: "config/activitylog.php", composer: "spatie/laravel-activitylog" };
+
+// https://github.com/spatie/laravel-medialibrary
+const MEDIA = `<?php
+namespace Spatie\\MediaLibrary\\MediaCollections\\Models {
+  class Media extends \\Illuminate\\Database\\Eloquent\\Model {
+    protected $table = 'media';
+    protected $guarded = [];
+    public function model() { return $this->morphTo(); }
+    public function getUrl($conversion = '') { return $this->id . $this->file_name . $this->disk; }
+    public function getFullUrl($conversion = '') { return $this->getUrl(); }
+    public function getTemporaryUrl($until = null, $conversion = '') { return $this->getUrl(); }
+    public function getPath($conversion = '') { return $this->getUrl(); }
+    public function getCustomProperty($name, $default = null) { return $this->custom_properties; }
+    public function hasCustomProperty($name) { return $this->custom_properties; }
+    public function setCustomProperty($name, $value) { $this->custom_properties = $value; return $this; }
+    public function forgetCustomProperty($name) { $this->custom_properties = []; return $this; }
+  }
+}
+namespace Spatie\\MediaLibrary\\MediaCollections {
+  class FileAdder {
+    public function __construct(public $model) {}
+    public function __call($method, $arguments) { return $this; }
+    public function toMediaCollection($collection = 'default', $disk = '') {
+      return $this->model->media()->create(['uuid' => 'x', 'collection_name' => $collection, 'name' => 'x', 'file_name' => 'x', 'mime_type' => 'x', 'disk' => 'x', 'conversions_disk' => 'x', 'size' => 1, 'manipulations' => [], 'custom_properties' => [], 'generated_conversions' => [], 'responsive_images' => [], 'order_column' => 1]);
+    }
+    public function toMediaLibrary($collection = 'default', $disk = '') { return $this->toMediaCollection(); }
+  }
+}
+namespace Spatie\\MediaLibrary {
+  use Spatie\\MediaLibrary\\MediaCollections\\FileAdder;
+  trait InteractsWithMedia {
+    public static function bootInteractsWithMedia() { static::deleting(function ($model) { $model->media()->get()->each(fn ($one) => $one->delete()); }); }
+    public function media() { return $this->morphMany({media_model:\\Spatie\\MediaLibrary\\MediaCollections\\Models\\Media}::class, 'model'); }
+    public function addMedia($file) { return new FileAdder($this); }
+    public function addMediaFromRequest($key) { return new FileAdder($this); }
+    public function addMediaFromDisk($key, $disk = null) { return new FileAdder($this); }
+    public function addMediaFromUrl($url, ...$types) { return new FileAdder($this); }
+    public function addMediaFromString($text) { return new FileAdder($this); }
+    public function addMediaFromBase64($data, ...$types) { return new FileAdder($this); }
+    public function addMediaFromStream($stream) { return new FileAdder($this); }
+    public function copyMedia($file) { return new FileAdder($this); }
+    public function addMultipleMediaFromRequest(array $keys) { return collect([new FileAdder($this)]); }
+    public function addAllMediaFromRequest() { return collect([new FileAdder($this)]); }
+    public function getMedia($collection = 'default', $filters = []) { return $this->loadMissing('media')->media->where('collection_name', $collection)->sortBy('order_column'); }
+    public function hasMedia($collection = 'default', $filters = []) { return count($this->getMedia($collection)) > 0; }
+    public function getFirstMedia($collection = 'default', $filters = []) { return $this->getMedia($collection)->first(); }
+    public function getLastMedia($collection = 'default', $filters = []) { return $this->getMedia($collection)->last(); }
+    public function getFirstMediaUrl($collection = 'default', $conversion = '') { return $this->getFirstMedia($collection)->getUrl(); }
+    public function getLastMediaUrl($collection = 'default', $conversion = '') { return $this->getFirstMedia($collection)->getUrl(); }
+    public function getFirstTemporaryUrl($until, $collection = 'default', $conversion = '') { return $this->getFirstMedia($collection)->getUrl(); }
+    public function getFirstMediaPath($collection = 'default', $conversion = '') { return $this->getFirstMedia($collection)->getUrl(); }
+    public function clearMediaCollection($collection = 'default') { $this->getMedia($collection)->each(fn ($one) => $one->delete()); return $this; }
+    public function clearMediaCollectionExcept($collection = 'default', $except = []) { return $this->clearMediaCollection($collection); }
+    public function deleteMedia($id) { $this->media()->find($id)->delete(); }
+    public function deleteAllMedia() { $this->media()->get()->each(fn ($one) => $one->delete()); return $this; }
+  }
+}
+`;
+for (const name of ["InteractsWithMedia", "MediaCollections\\Models\\Media", "MediaCollections\\FileAdder"]) PACKAGES[`Spatie\\MediaLibrary\\${name}`] = { place: "vendor/spatie/laravel-medialibrary", code: MEDIA, settings: "config/media-library.php" };
 
 function SANCTUM(): string {
   return `<?php

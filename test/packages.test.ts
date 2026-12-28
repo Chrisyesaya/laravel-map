@@ -98,7 +98,7 @@ for (const [title, of, body, expected] of TOKENS) test(`${of}: ${title}`, () => 
 });
 
 test("a model of a package that is not described is said, also when the project does not have its own class", () => {
-  assert.deepEqual(flat(api("return \\Spatie\\Permission\\Models\\Role::where('name', 1)->first()->name;").steps).filter((s) => s.kind === "unsure").map((s) => s.text), ["Role belongs to a package, and where() may use a table of it"]);
+  assert.deepEqual(flat(api("return \\Spatie\\Tags\\Tag::where('name', 1)->first()->name;").steps).filter((s) => s.kind === "unsure").map((s) => s.text), ["Tag belongs to a package, and where() may use a table of it"]);
   assert.match(flat(api("return \\App\\Models\\Gone::first();").steps).find((s) => s.kind === "unsure")!.text, /^App\\Models\\Gone was not found in the project/);
   for (const quiet of ["\\Carbon\\Carbon::create(1)", "\\Vendor\\X::first()", "\\Illuminate\\Support\\Facades\\Redis::get('x')", "\\Stripe\\Customer::create([])"]) assert.equal(show(api(`return ${quiet};`)), "", quiet);
 });
@@ -114,3 +114,57 @@ const KINDS: [title: string, body: string, expected: string][] = [
   ["any model at all stays uncertain", "$x = foo(); if ($x instanceof \\Illuminate\\Database\\Eloquent\\Model) $x->delete(); return 1;", "?"],
 ];
 for (const [title, body, expected] of KINDS) test(`what instanceof says: ${title}`, () => assert.equal(show(api(body)), expected));
+
+const SPATIE = { "app/Models/User.php": "class User extends \\Illuminate\\Foundation\\Auth\\User { use \\Spatie\\Permission\\Traits\\HasRoles; }" };
+const HELD = "model_has_roles r:model_id,model_type,role_id", GIVEN = "model_has_permissions r:model_id,model_type,permission_id", KNOWN = "permissions r:guard_name,id,name | role_has_permissions r:permission_id,role_id";
+const ROLES: [title: string, body: string, expected: string][] = [
+  ["a role of the user", "return User::first()->hasRole('x');", `${HELD} | roles r:id,name | users`],
+  ["any check of the user", "return User::first()->can('x');", `${GIVEN} | ${HELD} | ${KNOWN} | roles r:id,name | users`],
+  ["authorize()", "$this->authorize('x'); return 1;", `${GIVEN} | ${HELD} | ${KNOWN} | roles r:id,name`],
+  ["a role that is given", "User::first()->assignRole('x'); return 1;", `${HELD} w:model_id,model_type,role_id | roles r:guard_name,id,name | users`],
+  ["roles that are replaced", "User::first()->syncRoles(['x']); return 1;", `${HELD} w:model_id,model_type,role_id d | roles r:guard_name,id,name | users`],
+  ["the users with a role", "return User::role('x')->get();", `${HELD} | roles r:guard_name,id,name | users`],
+  ["a user that is deleted", "User::first()->delete(); return 1;", `${GIVEN} d | ${HELD} d | users r:id d`],
+  ["the model of a role", "return \\Spatie\\Permission\\Models\\Role::find(1)->users;", `${HELD} | roles r:id | users r:id`],
+  ["a new role", "return \\Spatie\\Permission\\Models\\Role::create(['name' => 1]);", "roles r:guard_name,name w:guard_name,name"],
+];
+for (const [title, body, expected] of ROLES) test(`laravel-permission: ${title}`, () => {
+  const one = api(body, SPATIE);
+  assert.equal(show(one), expected, flat(one.steps).filter((s) => s.kind === "unsure").map((s) => s.text).join());
+});
+
+test("laravel-permission: names and models of its settings", () => {
+  const one = api("return User::first()->hasRole('x');", { ...SPATIE, "app/Models/Role.php": "class Role extends \\Spatie\\Permission\\Models\\Role { protected $table = 'tags'; }",
+    "config/permission.php": "<?php\nuse App\\Models\\Role;\nreturn [\n  'models' => [\n    'role' => Role::class,\n  ],\n  'table_names' => [\n    'model_has_roles' => 'role_user',\n  ],\n];" });
+  assert.equal(show(one), "role_user r:model_id,model_type,role_id | tags r:id,name | users");
+});
+
+test("laravel-permission: its middleware", () => {
+  const { apis } = project({ ...SPATIE, "routes/api.php": "Route::get('/a', fn () => 1)->middleware('role:admin'); Route::get('/b', fn () => 1)->middleware('permission:x');",
+    "bootstrap/app.php": "return Application::configure()->withMiddleware(function ($m) { $m->alias(['role' => \\Spatie\\Permission\\Middleware\\RoleMiddleware::class, 'permission' => \\Spatie\\Permission\\Middleware\\PermissionMiddleware::class]); })->create();" });
+  assert.deepEqual(apis.map((a) => a.tables.map((t) => t.name).sort()), [["model_has_roles", "roles"], ["model_has_permissions", "model_has_roles", "permissions", "role_has_permissions", "roles"]]);
+});
+
+const THING = { "composer.json": '{"require": {"spatie/laravel-activitylog": "^4"}, "autoload": {"psr-4": {"App\\\\": "app/"}}}',
+  "app/Models/Thing.php": "class Thing extends \\Illuminate\\Database\\Eloquent\\Model { use \\Spatie\\Activitylog\\Traits\\LogsActivity, \\Spatie\\MediaLibrary\\InteractsWithMedia; protected $table = 'posts'; protected $guarded = []; }" };
+const LOG = "activity_log w:causer_id,causer_type,description,event,log_name,properties,subject_id,subject_type";
+const KEPT: [title: string, body: string, expected: string][] = [
+  ["activity()", "activity('d')->performedOn(User::first())->withProperties(['a' => 1])->log('x'); return 1;", `${LOG} | users`],
+  ["a model that logs its changes", "\\App\\Models\\Thing::first()->update(['title' => 1]); return 1;", `${LOG} | posts r:id w:title`],
+  ["what is logged about a model", "return \\App\\Models\\Thing::first()->activities;", "activity_log r:subject_id,subject_type | posts"],
+  ["the model of the log", "return \\Spatie\\Activitylog\\Models\\Activity::inLog('x')->get();", "activity_log r:log_name"],
+  ["the address of a file", "return \\App\\Models\\Thing::first()->getFirstMediaUrl('x');", "media r:collection_name,disk,file_name,id,model_id,model_type,order_column | posts"],
+  ["the files of a model that is deleted", "\\App\\Models\\Thing::first()->delete(); return 1;", `${LOG} | media r:id,model_id,model_type d | posts r:id d`],
+];
+for (const [title, body, expected] of KEPT) test(`laravel-activitylog and laravel-medialibrary: ${title}`, () => assert.equal(show(api(body, THING)), expected));
+
+test("laravel-medialibrary: a file that is added", () => {
+  const { tables } = api("\\App\\Models\\Thing::first()->addMediaFromRequest('f')->usingName('x')->toMediaCollection('a'); return 1;", THING), media = tables.find((t) => t.name === "media")!;
+  assert.ok(["collection_name", "file_name", "model_id", "model_type"].every((c) => media.write.includes(c)));
+});
+
+test("Gate::before() and Gate::after() run at every check", () => {
+  const boot = (code: string) => ({ "app/Providers/P.php": `class P extends \\Illuminate\\Support\\ServiceProvider { public function boot() { ${code} } }` });
+  for (const when of ["before", "after"]) assert.equal(show(api("return $request->user()->can('x');", boot(`Gate::${when}(function ($user, $ability) { return Tag::where('name', $ability)->exists(); });`))), "tags r:name");
+  assert.equal(show(api("return $request->user()->can('x');", boot("Gate::before(fn ($user) => $user->email === 'admin');"))), "users r:email | ?"); // it does not ask which ability
+});
