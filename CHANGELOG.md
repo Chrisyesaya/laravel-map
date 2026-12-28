@@ -75,6 +75,9 @@ Found in Krayin, Pterodactyl and OpnForm:
 - Listeners of events that have a text as their name: patterns such as `post.*` and `*`, a list of names, names in a loop or in
   `$listen`, `app('events')`, and events of Eloquent such as `eloquent.deleted: *`. They were left out in silence. In Monica
   such a listener changes a table in 58 APIs. What is sent along with the name is now followed too.
+- The login, registration and password traits of `laravel/ui`, with the methods that a controller replaces in them. Their APIs
+  were *not certain*, without a table.
+- Listeners that a subscriber names with `$this->saved(...)` or `[$this, 'saved']` were left out in silence.
 - `count()`, `exists()` and `pluck()` no longer list the relations of `with()`: Laravel does not load them there.
 
 Found with CodeQL:

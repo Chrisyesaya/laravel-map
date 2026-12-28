@@ -1,7 +1,7 @@
 // What some packages do that many projects build on, described in PHP of our own and only as far as tables are concerned.
-// Code in vendor is not read. A project that extends one of these classes is followed through the description instead.
+// Code in vendor is not read. A project that builds on one of these is followed through the description instead.
 
-/** The name of a class, with the place that is named for it and its description. */
+/** The name of a class or trait, with the place that is named for it and its description. */
 export const PACKAGES: Record<string, { place: string; code: string }> = {
   // https://github.com/andersao/l5-repository
   "Prettus\\Repository\\Eloquent\\BaseRepository": { place: "vendor/prettus/l5-repository", code: `<?php
@@ -65,6 +65,97 @@ abstract class BaseRepository {
   public function __call($method, $arguments) { return $this->model->{$method}(...$arguments); }
   public function hidden(array $fields) { return $this; }
   public function visible(array $fields) { return $this; }
+}
+` },
+  // https://github.com/laravel/ui: the traits behind the login of many projects, each with the methods that a controller can replace
+  "Illuminate\\Foundation\\Auth\\AuthenticatesUsers": { place: "vendor/laravel/ui", code: `<?php
+namespace Illuminate\\Foundation\\Auth;
+use Illuminate\\Http\\Request;
+use Illuminate\\Support\\Facades\\Auth;
+use Illuminate\\Support\\Facades\\Password;
+
+trait AuthenticatesUsers {
+  public function showLoginForm() { return view('auth.login'); }
+  public function login(Request $request) {
+    $this->validateLogin($request);
+    if ($this->attemptLogin($request)) { return $this->sendLoginResponse($request); }
+    return $this->sendFailedLoginResponse($request);
+  }
+  protected function validateLogin(Request $request) { $request->validate([$this->username() => 'required|string', 'password' => 'required|string']); }
+  protected function attemptLogin(Request $request) { return $this->guard()->attempt($this->credentials($request)); }
+  protected function credentials(Request $request) { return [$this->username() => $request->input('name'), 'password' => $request->password]; }
+  protected function sendLoginResponse(Request $request) { $this->authenticated($request, $this->guard()->user()); return redirect('/'); }
+  protected function authenticated(Request $request, $user) {}
+  protected function sendFailedLoginResponse(Request $request) { throw \\Illuminate\\Validation\\ValidationException::withMessages([]); }
+  public function username() { return 'email'; }
+  public function logout(Request $request) { $this->guard()->logout(); $this->loggedOut($request); return redirect('/'); }
+  protected function loggedOut(Request $request) {}
+  protected function guard() { return Auth::guard(); }
+}
+` },
+  "Illuminate\\Foundation\\Auth\\RegistersUsers": { place: "vendor/laravel/ui", code: `<?php
+namespace Illuminate\\Foundation\\Auth;
+use Illuminate\\Http\\Request;
+use Illuminate\\Support\\Facades\\Auth;
+use Illuminate\\Support\\Facades\\Password;
+
+trait RegistersUsers {
+  public function showRegistrationForm() { return view('auth.register'); }
+  public function register(Request $request) {
+    $this->validator($request->all())->validate();
+    $user = $this->create($request->all());
+    event(new \\Illuminate\\Auth\\Events\\Registered($user));
+    $this->guard()->login($user);
+    $this->registered($request, $user);
+    return redirect('/');
+  }
+  protected function guard() { return Auth::guard(); }
+  protected function registered(Request $request, $user) {}
+}
+` },
+  "Illuminate\\Foundation\\Auth\\SendsPasswordResetEmails": { place: "vendor/laravel/ui", code: `<?php
+namespace Illuminate\\Foundation\\Auth;
+use Illuminate\\Http\\Request;
+use Illuminate\\Support\\Facades\\Auth;
+use Illuminate\\Support\\Facades\\Password;
+
+trait SendsPasswordResetEmails {
+  public function showLinkRequestForm() { return view('auth.passwords.email'); }
+  public function sendResetLinkEmail(Request $request) {
+    $this->validateEmail($request);
+    $this->broker()->sendResetLink($this->credentials($request));
+    return back();
+  }
+  protected function validateEmail(Request $request) { $request->validate(['email' => 'required|email']); }
+  protected function credentials(Request $request) { return ['email' => $request->email]; }
+  public function broker() { return Password::broker(); }
+}
+` },
+  "Illuminate\\Foundation\\Auth\\ResetsPasswords": { place: "vendor/laravel/ui", code: `<?php
+namespace Illuminate\\Foundation\\Auth;
+use Illuminate\\Http\\Request;
+use Illuminate\\Support\\Facades\\Auth;
+use Illuminate\\Support\\Facades\\Password;
+
+trait ResetsPasswords {
+  public function showResetForm(Request $request) { return view('auth.passwords.reset'); }
+  public function reset(Request $request) {
+    $request->validate($this->rules());
+    $this->broker()->reset($this->credentials($request), function ($user, $password) { $this->resetPassword($user, $password); });
+    return redirect('/');
+  }
+  protected function rules() { return ['token' => 'required', 'email' => 'required|email', 'password' => 'required|confirmed']; }
+  protected function credentials(Request $request) { return ['email' => $request->email, 'password' => $request->password, 'token' => $request->token]; }
+  protected function resetPassword($user, $password) {
+    $this->setUserPassword($user, $password);
+    $user->remember_token = 'new';
+    $user->save();
+    event(new \\Illuminate\\Auth\\Events\\PasswordReset($user));
+    $this->guard()->login($user);
+  }
+  protected function setUserPassword($user, $password) { $user->password = $password; }
+  public function broker() { return Password::broker(); }
+  protected function guard() { return Auth::guard(); }
 }
 ` },
 };

@@ -123,7 +123,7 @@ the summary of the job, but no comment, because GitHub does not let them write. 
 | **SQL** | SQL Server, PostgreSQL and MySQL: `WITH`, `MERGE`, updates with joins, SQL put together from pieces |
 | **Tables** | Migrations, schema dumps, and tables without either, with the columns that the code names |
 | **Around it** | Form requests, policies, API resources, transformers of League Fractal, jobs, events, listeners, mail, notifications |
-| **Packages** | Repositories of `prettus/l5-repository` and model proxies of `konekt/concord`, through a description of what they do. Other packages are not read |
+| **Packages** | The login traits of `laravel/ui`, repositories of `prettus/l5-repository` and model proxies of `konekt/concord`, through a description of what they do. Other packages are not read |
 | **Interfaces** | The class that is bound to it, or else all classes of the project that stand behind it, like the branches of a condition |
 
 ## What it does not know
@@ -137,10 +137,11 @@ Before you delete a table or a column, search the code for its name as well.
 - Names of tables, columns or classes that come from a request, a configuration or a database.
 - Branches: an API lists the tables of all of them, unless the condition compares fixed texts.
 - **In the answer** is not complete: rows that are regrouped or rebuilt on the way are not always followed.
-- Which code of `vendor` runs. Routes and queries of packages are not read, apart from the two above. Livewire, Filament and Blade views
+- Which code of `vendor` runs. Routes and queries of packages are not read, apart from those above. Livewire, Filament and Blade views
   are not followed either.
 - `created_at` and `updated_at`, which Eloquent sets by itself, are not listed as changed. The own key of a table
   is not listed when only a relation needs it.
+- `remember_token` and a new hash of the password, which Laravel can write by itself at login and logout.
 - Laravel's own events, such as `QueryExecuted`, for a listener of every event (`*`). It is followed for the events of the project.
 - Stored procedures and triggers of the database.
 - Very large APIs. After 5000 calls, a method that the same API already used counts as doing the same again, and the API
