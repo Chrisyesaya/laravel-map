@@ -207,7 +207,7 @@ Found in Koel, Monica, BookStack, Crater and Firefly III:
 ### Changed
 
 - The same map of a very large project takes less time: in one comparison Invoice Ninja went from 334 to 205 seconds. Since then
-  much more is followed, so that it now takes about 5 minutes. Version 0.3.0 had not finished it after 14 minutes.
+  much more is followed, so that it now takes about 5 minutes. An earlier version had not finished after 14 minutes.
 - An API opens with its own steps. Middleware and the constructor of the controller, which are the same for nearly every
   API, wait behind one line. *Next* leads from one place that is not certain to the next, and opens the steps around it.
 - Steps that lie deep inside others keep to the width of the page.
