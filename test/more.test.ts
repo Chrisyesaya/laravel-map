@@ -19,6 +19,8 @@ const of = (body: string) => ({ "app/Models/Post.php": `${E}class Post extends M
 const hook = (body: string) => ({ "app/Models/Base.php": `${E}abstract class Base extends Model { protected static function boot() { parent::boot(); static::creating(function (Model $model) { ${body} }); } }`, "app/Models/Post.php": "class Post extends Base { protected $fillable = ['title', 'status']; }" });
 const hooked = of("protected $guarded = []; protected static function booted() { static::deleting(fn ($p) => $p->comments()->delete()); static::updating(function ($p) { $p->views = 1; }); static::created(function ($p) { $p->body = 1; }); } public function comments() { return $this->hasMany(Comment::class); }");
 
+const pivot = { "database/migrations/2024_03_01_000000_p.php": `<?php\nuse Illuminate\\Database\\Schema\\Blueprint; use Illuminate\\Support\\Facades\\Schema;\nreturn new class extends Illuminate\\Database\\Migrations\\Migration { public function up(): void { Schema::table('post_tag', function (Blueprint $t) { $t->boolean('required'); $t->integer('rank'); $t->integer('extra'); }); } };`,
+ "app/Models/Post.php": "use Illuminate\\Database\\Eloquent\\Model; class Post extends Model { public function tags() { return $this->belongsToMany(Tag::class)->withPivot('required', 'rank'); } }" };
 const cases: [name: string, body: string, expected: string, files?: Record<string, string>, members?: string][] = [
   ["a repository that makes its model from the name of a class", "return (new PostRepo)->live([1]);", "comments r:body,post_id | posts r:id,status", repo],
   ["a new row in such a repository", "return (new PostRepo)->create(['title' => 1]);", "posts w:title", repo],
@@ -73,6 +75,18 @@ const cases: [name: string, body: string, expected: string, files?: Record<strin
   ["a key that HasUuids makes", "Post::create(['title' => 1]); return 1;", "posts w:id,title", of("use \\Illuminate\\Database\\Eloquent\\Concerns\\HasUuids; protected $fillable = ['title'];")],
   ["other columns that HasUuids fills", "Post::create(['title' => 1]); return 1;", "posts w:status,title", of("use \\Illuminate\\Database\\Eloquent\\Concerns\\HasUuids; protected $fillable = ['title']; public function uniqueIds() { return ['status']; }")],
   ["save() on a relation does not look at $fillable", "$p = new Post; $p->views = 1; User::find(1)->posts()->save($p); return 1;", "posts w:user_id,views | users r:id", of("protected $fillable = ['title'];")],
+  // -- the table between two others, found in Snipe-IT
+  ["sync() with values", "Post::find(1)->tags()->sync([1 => ['rank' => 1]]); return 1;", "post_tag r:post_id,tag_id w:post_id,rank,tag_id d | posts r:id", pivot],
+  ["sync() with values from a loop", "$p = Post::find(1); $f = []; foreach ($p->tags as $t) { $f[$t->id] = ['required' => $t->pivot->required, 'rank' => 2]; } $p->tags()->sync($f); return 1;", "post_tag r:post_id,required,tag_id w:post_id,rank,required,tag_id d | posts r:id | tags r:id", pivot],
+  ["attach() with a list of values", "Post::find(1)->tags()->attach([1 => ['rank' => 1], 2]); return 1;", "post_tag w:post_id,rank,tag_id | posts r:id", pivot],
+  ["attach() with values", "Post::find(1)->tags()->attach(1, ['rank' => 1]); return 1;", "post_tag w:post_id,rank,tag_id | posts r:id", pivot],
+  ["sync() with mapWithKeys()", "Post::find(1)->tags()->sync(collect($request->x)->mapWithKeys(fn ($v, $k) => [$k => ['rank' => $v]])); return 1;", "post_tag r:post_id,tag_id w:post_id,rank,tag_id d | posts r:id", pivot],
+  ["syncWithPivotValues()", "Post::find(1)->tags()->syncWithPivotValues([1, 2], ['rank' => 1]); return 1;", "post_tag r:post_id,tag_id w:post_id,rank,tag_id d | posts r:id", pivot],
+  ["$tag->pivot in a list", "return Post::find(1)->tags->map(fn ($t) => $t->pivot->rank);", "post_tag r:post_id,rank,tag_id | posts r:id | tags r:id", pivot],
+  ["$tag->pivot of one row", "return Post::find(1)->tags()->first()->pivot->rank;", "post_tag r:post_id,rank,tag_id | posts r:id | tags r:id", pivot],
+  ["$tag->pivot that is saved", "$t = Post::find(1)->tags()->first(); $t->pivot->rank = 3; $t->pivot->save(); $t->pivot->update(['required' => 1]); return 1;", "post_tag r:post_id,tag_id w:rank,required | posts r:id | tags r:id", pivot],
+  ["save() of a new row on both sides", "Post::find(1)->tags()->save(new Tag(['name' => 1]), ['rank' => 1]); return 1;", "post_tag w:post_id,rank,tag_id | posts r:id | tags w:name", pivot],
+  ["create() of a new row on both sides", "Post::find(1)->tags()->create(['name' => 1], ['rank' => 1]); return 1;", "post_tag w:post_id,rank,tag_id | posts r:id | tags w:name", pivot],
 ];
 for (const [name, body, expected, files, members] of cases) test(name, () => assert.equal(show(api(body, files, members)), expected));
 
