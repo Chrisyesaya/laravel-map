@@ -3699,13 +3699,16 @@ function alike(a: Value, b: Value): boolean {
 }
 
 const wider = (a: string[] | null, b: string[] | null): string[] | null => (a && b ? [...new Set([...a, ...b])] : null);
-function blend(a: Value, b: Value, depth = 0): Value {
-  if (a.is === "object" && b.is === "object" && depth < 4) { // new Report(Post::query()) or new Report(User::query()): one object that holds either
+const FEW = 8;
+/** What an object can hold as one of several. Objects in objects are left out, as they can hold each other. */
+const single = (value: Value): boolean => ["query", "model", "models", "row", "class", "text"].includes(value.is) || (value.is === "either" && value.options.length < FEW && value.options.every(single));
+function blend(a: Value, b: Value): Value {
+  if (a.is === "object" && b.is === "object") { // new Report(Post::query()) or new Report(User::query()): one object that holds either
     let props: Map<string, Value> | undefined;
     for (const [name, value] of b.props) {
       const held = a.props.get(name);
-      if (held === value || value.is === "other" || (held && (value.is === "text" || value.is === "number") && alike(held, value))) continue;
-      const next = !held || held.is === "other" ? value : alike(held, value) ? blend(held, value, depth + 1) : either([held, value]);
+      if (held === value || !single(value) || (held && held.is !== "other" && !single(held)) || (held && value.is === "text" && alike(held, value))) continue;
+      const next = !held || held.is === "other" ? value : either([held, value]);
       if (next !== held) (props ??= new Map(a.props)).set(name, next);
     }
     return props ? { ...a, props } : a;
