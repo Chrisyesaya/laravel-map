@@ -59,6 +59,8 @@ Found in Koel, Monica, BookStack, Crater and Firefly III:
 
 ### Changed
 
+- Very large projects are read in about a quarter less time, with the same result: Invoice Ninja in 239 seconds instead of
+  334 on the same machine.
 - Places in middleware and in constructors of controllers that are not certain are listed once, and no longer counted for
   every API behind them. In `--json` they are `guards`, and `unsureBefore` is their number for one API.
 - `--json` writes one API on each line, and the steps of a repeated helper once.

@@ -147,7 +147,8 @@ export class LaravelMap implements vscode.CodeLensProvider, vscode.Disposable {
     if (!this.result) { await this.state("reading"); this.apiView.message = `Reading ${basename(this.root)}`; }
     this.stop(); // another reading may have begun meanwhile
     const root = this.root, begin = Date.now();
-    const worker = new Worker(join(this.context.extensionPath, "dist", "worker.cjs"), { workerData: { root, name: basename(root) } });
+    // Most of what the reading makes is thrown away at once. With more room for that, a very large project takes a fifth less time.
+    const worker = new Worker(join(this.context.extensionPath, "dist", "worker.cjs"), { workerData: { root, name: basename(root) }, resourceLimits: { maxYoungGenerationSizeMb: 192 } });
     this.busy(worker);
     const done = new Promise<Result | null>((finish, fail) => {
       worker.on("message", (told: Told) => { if ("result" in told) finish(told.result); else if (this.worker === worker) this.progress(told.done, told.all); });

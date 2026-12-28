@@ -191,11 +191,16 @@ export class Project {
   }
 
   /** A class and everything it extends, as far as the project contains it. */
-  ancestry(name: string): Klass[] {
+  ancestry(name: string): readonly Klass[] {
+    const known = this.lines.get(name);
+    if (known) return known;
     const result: Klass[] = [];
     for (let next = this.classes.get(name); next && !result.includes(next); next = next.parent ? this.classes.get(next.parent) : undefined) result.push(next);
+    this.lines.set(name, result);
     return result;
   }
+  /** Asked for again and again, and the same every time: all classes are known once the constructor is done. */
+  private lines = new Map<string, readonly Klass[]>();
 
   is(name: string, short: string): boolean {
     const line = this.ancestry(name);
@@ -203,20 +208,30 @@ export class Project {
   }
 
   /** The traits of a class, also those that its traits use. */
-  traits(klass: Klass, seen = new Set<Klass>()): Klass[] {
-    for (const name of klass.traits) {
-      const trait = this.classes.get(name);
-      if (trait && !seen.has(trait)) { seen.add(trait); this.traits(trait, seen); }
+  traits(klass: Klass): readonly Klass[] {
+    let known = this.used.get(klass);
+    if (!known) {
+      const seen = new Set<Klass>(), find = (from: Klass) => {
+        for (const name of from.traits) {
+          const trait = this.classes.get(name);
+          if (trait && !seen.has(trait)) { seen.add(trait); find(trait); }
+        }
+      };
+      find(klass);
+      this.used.set(klass, known = [...seen]);
     }
-    return [...seen];
+    return known;
   }
+  private used = new Map<Klass, readonly Klass[]>();
 
-  private methods = new Map<string, { owner: Klass; node: Node } | null>();
+  private methods = new Map<string, Map<string, { owner: Klass; node: Node } | null>>();
   /** The method that runs, looked up in the class, its traits and its parents. */
   method(name: string, method: string): { owner: Klass; node: Node } | null {
-    const wanted = method.toLowerCase(), key = `${name}::${wanted}`;
-    const known = this.methods.get(key);
-    if (known !== undefined) return known;
+    let known = this.methods.get(name);
+    if (!known) this.methods.set(name, known = new Map());
+    const before = known.get(method);
+    if (before !== undefined) return before;
+    const wanted = method.toLowerCase();
     let found: { owner: Klass; node: Node } | null = null;
     search: for (const klass of this.ancestry(name)) {
       // use A { first as second; }
@@ -227,7 +242,7 @@ export class Project {
         if (node?.body) { found = { owner, node }; break search; }
       }
     }
-    this.methods.set(key, found);
+    known.set(method, found);
     return found;
   }
 
@@ -238,6 +253,14 @@ export class Project {
 
   /** The value of a property with a default, such as $table or $fillable. */
   property(name: string, property: string): Node | null {
+    let known = this.defaults.get(name);
+    if (!known) this.defaults.set(name, known = new Map());
+    let found = known.get(property);
+    if (found === undefined) known.set(property, found = this.findProperty(name, property));
+    return found;
+  }
+  private defaults = new Map<string, Map<string, Node | null>>();
+  private findProperty(name: string, property: string): Node | null {
     for (const klass of this.ancestry(name).flatMap((k) => [k, ...this.traits(k)])) {
       for (const statement of klass.node.body) {
         if (statement.kind !== "propertystatement") continue;
@@ -253,11 +276,12 @@ export class Project {
 const local = (root: string, path: string): string => relative(root, path).replaceAll("\\", "/");
 
 /** Every node below this one, itself included. */
-export function* walk(node: Node): Generator<Node> {
-  if (!node || typeof node !== "object") return;
-  if (Array.isArray(node)) { for (const item of node) yield* walk(item); return; }
-  if (node.kind) yield node;
-  for (const [key, value] of Object.entries(node)) if (key !== "loc" && value && typeof value === "object") yield* walk(value);
+export function walk(node: Node, found: Node[] = []): Node[] {
+  if (!node || typeof node !== "object") return found;
+  if (Array.isArray(node)) { for (const item of node) walk(item, found); return found; }
+  if (node.kind) found.push(node);
+  for (const key of Object.keys(node)) { const value = node[key]; if (key !== "loc" && value && typeof value === "object") walk(value, found); }
+  return found;
 }
 
 export const isString = (node: Node): boolean => node?.kind === "string" || node?.kind === "nowdoc";

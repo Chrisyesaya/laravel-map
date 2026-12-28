@@ -421,11 +421,18 @@ export class Tracer {
 
   // -- noting ----------------------------------------------------------------
   private step(step: Omit<Step, "file" | "line">, file: File, line: number): Step {
-    const full: Step = { ...step, text: mask(step.text), file: file.path, line };
-    if (full.sql) full.sql = mask(full.sql);
+    const full: Step = { ...step, text: this.masked(step.text), file: file.path, line };
+    if (full.sql) full.sql = this.masked(full.sql);
     this.steps.push(full);
     return full;
   }
+  /** The same few texts come by again and again. */
+  private masked(code: string): string {
+    let known = this.masks.get(code);
+    if (known === undefined) this.masks.set(code, known = mask(code));
+    return known;
+  }
+  private masks = new Map<string, string>();
   private at(step: Omit<Step, "file" | "line">, scope: Scope, node: Node): Step { return this.step(step, scope.file, node.loc?.start.line ?? 0); }
   private unsure(message: string, scope: Scope, node: Node): void { this.at({ kind: "unsure", text: message }, scope, node); }
   private remark(message: string, scope: Scope, node: Node): void { this.at({ kind: "note", text: message }, scope, node); }
@@ -1665,7 +1672,10 @@ export class Tracer {
   private same(step: Step): Step {
     if (this.kept.has(step)) return step;
     if (step.steps) step.steps = step.steps.map((s) => this.same(s));
-    const { steps, ...own } = step, key = digest(`${JSON.stringify(own)} ${(steps ?? []).map((s) => this.kept.get(s)).join()}`), known = this.alike.get(key);
+    const list = (names: string[] | undefined) => (names ? `[${names.join("\u0001")}]` : "");
+    let key = `${step.kind}\u0002${step.text}\u0002${step.table}\u0002${list(step.reads)}\u0002${list(step.writes)}\u0002${step.also ? JSON.stringify(step.also) : ""}\u0002${step.sql ?? ""}\u0002${step.file}:${step.line}\u0002${step.steps ? "+" : ""}`;
+    for (const s of step.steps ?? []) key += `${this.kept.get(s)},`;
+    const known = this.alike.get(key = digest(key));
     if (known) return known;
     this.alike.set(key, step);
     this.kept.set(step, this.alike.size);
@@ -2047,8 +2057,11 @@ export class Tracer {
     return value.is === "array" ? (value.list ?? []).flatMap((v) => texts(v)) : texts(value);
   }
 
+  private scopeNames = new Map<string, string>();
   private scoped(model: Model, name: string): { owner: Klass; node: Node } | null {
-    const found = this.project.method(model.klass.name, `scope${studly(name)}`);
+    let scope = this.scopeNames.get(name);
+    if (!scope) this.scopeNames.set(name, scope = `scope${studly(name)}`);
+    const found = this.project.method(model.klass.name, scope);
     if (found) return found;
     const own = this.project.method(model.klass.name, name); // #[Scope]
     return own?.node.attrGroups?.some((g: Node) => g.attrs.some((a: Node) => a.name.split("\\").at(-1) === "Scope")) ? own : null;
@@ -2764,27 +2777,54 @@ function add(to: Map<string, Usage>, from: Map<string, Usage>): void {
   }
 }
 
+/** Columns, loaded relations and named parts as text. These run millions of times in a large project, so that they add to
+ * one text instead of making lists on the way. */
+function refsText(list: Ref[]): string {
+  let s = "";
+  for (const r of list) s += `${s && ","}${r.table}.${r.column}`;
+  return s;
+}
+function namedText(named: Iterable<[string, Ref[]]> | undefined): string {
+  let s = "";
+  if (named) for (const [k, r] of named) s += `${s && ","}${k}${refsText(r)}`;
+  return s;
+}
+function loadedText(l: Loaded): string {
+  let s = "";
+  if (l.size) for (const [k, v] of l) s += `${s && ","}${k}(${v.only}|${loadedText(v.loaded)})`;
+  return s + namedText(NAMED.get(l));
+}
+/** The texts of values with their names, or null when one of them has none. */
+function partsText(parts: Iterable<[string, Value]>, depth: number): string | null {
+  let s = "";
+  for (const [k, v] of parts) { const f = fingerprint(v, depth + 1); if (f === null) return null; s += `${k}=${f};`; }
+  return s;
+}
+
 /** A text that is the same for values that act the same. Null for those that can change, such as a query. */
 function fingerprint(value: Value, depth = 0): string | null {
   if (depth > 6) return null;
-  const all = (parts: Iterable<[string, Value]>): string | null => { let s = ""; for (const [k, v] of parts) { const f = fingerprint(v, depth + 1); if (f === null) return null; s += `${k}=${f};`; } return s; };
-  const refs = (list: Ref[]) => list.map((r) => `${r.table}.${r.column}`).join(), loaded = (l: Loaded): string => [...l].map(([k, v]) => `${k}(${v.only}|${loaded(v.loaded)})`).join() + [...(NAMED.get(l) ?? [])].map(([k, r]) => k + refs(r));
-  const wrap = (kind: string, inner: string | null) => (inner === null ? null : `${kind}{${inner}}`);
   switch (value.is) {
     case "other": return value.nothing ? "0" : value.unknown ? "??" : "?";
     case "text": return JSON.stringify(value.value);
     case "number": return `n:${value.value}`;
     case "class": return `c:${value.klass}`;
     case "connection": return `db:${value.name}`;
-    case "field": return `f:${refs(value.refs)}`;
+    case "field": return `f:${refsText(value.refs)}`;
     case "request": return `r:${value.klass}:${value.rules}`;
-    case "model": return `m:${value.model.klass.name}:${value.bound}:${value.only}:${[...value.pending]}:${loaded(value.loaded)}`;
-    case "models": return `ms:${value.model.klass.name}:${value.only}:${loaded(value.loaded)}`;
-    case "row": return `w:${value.table}:${value.many}:${value.only}:${[...(value.fields ?? [])].map(([k, r]) => k + refs(r))}:${[...(value.named ?? [])].map(([k, r]) => k + refs(r))}`;
-    case "object": return wrap(`o:${value.klass}`, all(value.props));
-    case "resource": return wrap(`res:${value.klass}`, fingerprint(value.inner, depth + 1));
-    case "either": return wrap("e", all(value.options.map((o, i) => [String(i), o])));
-    case "array": return wrap(`a:${value.keys}:${value.open}`, all([...value.items, ...(value.list ?? []).map((v, i): [string, Value] => [`#${i}`, v]), ...(value.each ? [["*", value.each] as [string, Value]] : [])]));
+    case "model": return `m:${value.model.klass.name}:${value.bound}:${value.only}:${value.pending.size ? [...value.pending] : ""}:${loadedText(value.loaded)}`;
+    case "models": return `ms:${value.model.klass.name}:${value.only}:${loadedText(value.loaded)}`;
+    case "row": return `w:${value.table}:${value.many}:${value.only}:${namedText(value.fields)}:${namedText(value.named)}`;
+    case "object": { const inner = partsText(value.props, depth); return inner === null ? null : `o:${value.klass}{${inner}}`; }
+    case "resource": { const inner = fingerprint(value.inner, depth + 1); return inner === null ? null : `res:${value.klass}{${inner}}`; }
+    case "either": { let s = ""; for (const o of value.options) { const f = fingerprint(o, depth + 1); if (f === null) return null; s += `${f};`; } return `e{${s}}`; }
+    case "array": {
+      const items = partsText(value.items, depth), each = items === null || !value.each ? "" : fingerprint(value.each, depth + 1);
+      if (items === null || each === null) return null;
+      let list = "";
+      for (const v of value.list ?? []) { const f = fingerprint(v, depth + 1); if (f === null) return null; list += `${f};`; }
+      return `a:${value.keys}:${value.open}{${items}#${list}*${each}}`;
+    }
     default: return null; // a query, or a function with the variables around it
   }
 }
@@ -2860,12 +2900,13 @@ function joined(ways: Map<string, Value>[], before: Map<string, Value>): Map<str
 
 /** One of several values. What is alike is kept once. A text that may also be unknown stays partly unknown. */
 function either(values: Value[]): Value {
+  if (values.length === 1 && values[0].is !== "either") return values[0].is === "other" && !values[0].nothing && !values[0].unknown ? OTHER : values[0];
   const kept: Value[] = [];
-  const said = new Set<string>(); // long lists of texts are common, and comparing each with each takes minutes
+  let said: Set<string> | undefined; // long lists of texts are common, and comparing each with each takes minutes
   let unknown = false, anything = false;
   for (const value of values.flatMap((v) => (v.is === "either" ? v.options : [v]))) {
     if (value.is === "other") { unknown ||= !value.nothing; anything ||= Boolean(value.unknown); continue; }
-    if (value.is === "text" || value.is === "number") { const key = `${value.is}:${value.value}`; if (!said.has(key)) { said.add(key); kept.push(value); } continue; }
+    if (value.is === "text" || value.is === "number") { const key = `${value.is}:${value.value}`; said ??= new Set(); if (!said.has(key)) { said.add(key); kept.push(value); } continue; }
     const at = kept.findIndex((k) => k === value || alike(k, value));
     if (at === -1) kept.push(value); else if (kept[at] !== value) kept[at] = blend(kept[at], value);
   }
@@ -2935,7 +2976,7 @@ const telling = (steps: Step[]): boolean => steps.some((s) => Boolean(s.table) |
 /** ", but of A, B and 3 more" */
 const among = (names: string[]): string => `, but of ${names.slice(0, 3).join(", ")}${names.length > 3 ? ` and ${names.length - 3} more` : ""}`;
 const a = (thing: string): string => `${/^[aeio]/.test(thing) ? "an" : "a"} ${thing}`;
-const short = (name: string): string => name.split("\\").at(-1)!;
+const short = (name: string): string => name.slice(name.lastIndexOf("\\") + 1);
 const camel = (name: string): string => { const s = studly(name); return s.charAt(0).toLowerCase() + s.slice(1); };
 
 /** Steps show parts of the code, and code sometimes has a key or a password in it. Those are left out, because a map
@@ -2949,7 +2990,14 @@ export function mask(code: string): string {
 }
 
 /** The code as it is written, on one line and not too long. */
+const SOURCES = new WeakMap<object, string>();
 function source(node: Node): string {
+  if (!node) return "";
+  let known = SOURCES.get(node);
+  if (known === undefined) SOURCES.set(node, known = excerpt(node));
+  return known;
+}
+function excerpt(node: Node): string {
   const code = String(node?.loc?.source ?? "").replace(/\s+/g, " ").trim();
   return code.length > 90 ? `${code.slice(0, 89)}…` : code;
 }
