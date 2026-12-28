@@ -141,6 +141,7 @@ Before you delete a table or a column, search the code for its name as well.
   are not followed either.
 - `created_at` and `updated_at`, which Eloquent sets by itself, are not listed as changed. The own key of a table
   is not listed when only a relation needs it.
+- Laravel's own events, such as `QueryExecuted`, for a listener of every event (`*`). It is followed for the events of the project.
 - Stored procedures and triggers of the database.
 - Very large APIs. After 5000 calls, a method that the same API already used counts as doing the same again, and the API
   says so. Compared with following everything, this left out at most 7 of 333 columns in the APIs that were tried.

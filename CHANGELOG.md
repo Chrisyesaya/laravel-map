@@ -71,7 +71,10 @@ Found in Krayin, Pterodactyl and OpnForm:
 - `require 'more.php'` in a file of routes, for the one next to it.
 - Words of `GRANT SELECT, CREATE ... ON` and `dual` were listed as tables.
 - Repositories that extend `Prettus\Repository\Eloquent\BaseRepository` (l5-repository) are followed, and so are the proxies
-  of models of Concord, which Krayin and Bagisto use. Of 257 APIs of Krayin, 163 are now complete instead of 38.
+  of models of Concord, which Krayin and Bagisto use. Of 257 APIs of Krayin, 87 are now complete instead of 38.
+- Listeners of events that have a text as their name: patterns such as `post.*` and `*`, a list of names, names in a loop or in
+  `$listen`, `app('events')`, and events of Eloquent such as `eloquent.deleted: *`. They were left out in silence. In Monica
+  such a listener changes a table in 58 APIs. What is sent along with the name is now followed too.
 - `count()`, `exists()` and `pluck()` no longer list the relations of `with()`: Laravel does not load them there.
 
 Found with CodeQL:
