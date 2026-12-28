@@ -1,0 +1,90 @@
+// Ways to write code that were found in four more open source projects: hi.events, Lychee, Coolify and Laravel.io.
+// The code here is written anew, as small as possible. The expected answers were worked out from the PHP.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { api, project, show } from "./build.ts";
+
+const C = "app/Http/Controllers/", E = "use Illuminate\\Database\\Eloquent\\Model; ";
+const repo = { [`${C}Repo.php`]: "use Illuminate\\Database\\Eloquent\\Builder; abstract class Repo { protected $model; protected $app; public function __construct() { $this->app = app(); $this->model = $this->initModel(); } abstract protected function getModel(): string; protected function initModel(?string $m = null): \\Illuminate\\Database\\Eloquent\\Model { return $this->app->make($m ?: $this->getModel()); } protected function resetModel(): void { $this->model = $this->initModel(); } protected function runQuery(\\Closure $c) { try { return $c(); } finally { $this->resetModel(); } } public function create($a) { return $this->runQuery(function () use ($a) { $m = $this->model->newInstance(collect($a)->toArray()); $m->save(); return $m; }); } }",
+  [`${C}PostRepo.php`]: "use Illuminate\\Database\\Eloquent\\Builder; use Illuminate\\Database\\Query\\Builder as Q; class PostRepo extends Repo { protected function getModel(): string { return Post::class; } public function live($ids) { return $this->runQuery(fn () => $this->hand($this->model->whereIn('id', $ids)->where(fn (Builder $query) => $this->is($query, 'status', 'comments'))->get())); } private function hand($r) { return $r; } private function is(Builder $query, string $c, string $t): Builder { $g = $query->qualifyColumn($c); return $query->whereNull($g)->orWhereExists(fn (Q $x) => $x->selectRaw('1')->from($t)->whereColumn(\"$t.post_id\", $g)->whereNull(\"$t.body\")); } }" };
+const injected = { ...repo, [`${C}Repo.php`]: repo[`${C}Repo.php`].replace("public function __construct() { $this->app = app();", "public function __construct(\\Illuminate\\Contracts\\Foundation\\Application $application) { $this->app = $application;").replace("protected function resetModel(): void { $this->model = $this->initModel(); }", "protected function resetModel(): void { $model = $this->getModel(); $this->model = new $model; }").replace("protected $model;", "protected Model|\\Illuminate\\Database\\Eloquent\\Builder $model;") };
+const scopes = { [`${C}Vis.php`]: "class Vis implements \\Illuminate\\Database\\Eloquent\\Scope { public function apply(\\Illuminate\\Database\\Eloquent\\Builder $b, \\Illuminate\\Database\\Eloquent\\Model $m): void { if ($m instanceof Post) { $b->where($m->qualifyColumn('status'), 1); } else { $b->whereIn('id', Comment::query()->pluck('body')); } } }", [`${C}Seen.php`]: "#[\\Illuminate\\Database\\Eloquent\\Attributes\\ScopedBy(Vis::class)]\nclass Seen extends Post { protected $table = 'posts'; }" };
+const owned = (b: string) => ({ [`${C}Owned.php`]: `trait Owned { public function owner() { ${b} return 1; } }`, [`${C}Label.php`]: "class Label extends \\Illuminate\\Database\\Eloquent\\Model { use Owned; protected $table = 'comments'; }", [`${C}Bare.php`]: "class Bare extends \\Illuminate\\Database\\Eloquent\\Model { use Owned; protected $table = 'users'; }" });
+const asks = "if ($this->getAttribute('post_id') !== null) { return Post::find($this->post_id); } $x = $this->post_id ?? null;";
+const kept = { [`${C}Alb.php`]: "abstract class Alb { protected \\Closure $c; protected function __construct(string $id, \\Closure $cond) { try { $this->c = $cond; } catch (\\Exception $e) { throw $e; } } public static function getInstance(): static { return new static(); } public function photos() { return Post::query()->where($this->c); } }", [`${C}One.php`]: "class One extends Alb { protected function __construct() { parent::__construct(id: 'x', cond: fn (\\Illuminate\\Database\\Eloquent\\Builder $q) => $q->where('title', 1)->whereNotNull('status')); } }" };
+const mail = { [`${C}PostMail.php`]: "class PostMail extends \\Illuminate\\Mail\\Mailable { public function __construct(private Post $post) {} public function build() { return $this->view('x', ['n' => $this->post->comments()->count()]); } }" };
+
+const cases: [name: string, body: string, expected: string, files?: Record<string, string>, members?: string][] = [
+  ["a repository that makes its model from the name of a class", "return (new PostRepo)->live([1]);", "comments r:body,post_id | posts r:id,status", repo],
+  ["a new row in such a repository", "return (new PostRepo)->create(['title' => 1]);", "posts w:title", repo],
+  ["one group of rows, by its key", "$g = Post::all()->groupBy('status'); return $g->get(1, collect())->map(fn ($p) => $p->title);", "posts r:title"],
+  ["an order by a column of the table in between", "return User::find(1)->posts;", "posts r:id | tags r:id,name | users r:id", { "app/Models/User.php": `${E}class User extends Model { public function posts() { return $this->belongsToMany(Post::class, 'tags', 'id', 'name')->withPivot('name')->orderBy('name'); } }` }],
+  ["the cases of an enum in a trait", "return Kind::list();", "", { [`${C}Kind.php`]: "enum Kind: string { use L; case A = 'a'; }", [`${C}L.php`]: "trait L { public static function list() { return array_map(fn ($c) => $c->value, self::cases()); } }" }],
+  ["new static in a class above", "return A2::make(Post::find(1))->go();", "posts r:id,title", { [`${C}A1.php`]: "abstract class A1 { public static function make($p) { return self::from($p); } public static function from($p) { $x = new static; $x->p = $p; return $x; } }", [`${C}A2.php`]: "class A2 extends A1 { public $p; public function go() { return $this->p->title; } }" }],
+  ["what is only kept in the container", "app()->scoped(Box::class, fn () => new Box); $b = app(Box::class); request()->attributes->set('x', $b); return 1;", "", { [`${C}Box.php`]: "class Box { public function go() { return Post::count(); } }" }],
+  ["a repository with the application in its constructor", "return $this->r->live([1]);", "comments r:body,post_id | posts r:id,status", injected, "public function __construct(private PostRepo $r) {}"],
+  ["a new row there", "return $this->r->create(['title' => 1]);", "posts w:title", injected, "public function __construct(private PostRepo $r) {}"],
+  ["a changed row there", "return $this->r->upd(1, ['title' => 1]);", "posts r:id w:title", { ...injected, [`${C}Repo.php`]: injected[`${C}Repo.php`].replace("public function create", "public function upd($id, $a) { return $this->runQuery(function () use ($id, $a) { $model = $this->model->findOrFail($id); $model->update($a); $model->save(); return $model; }); } public function create") }, "public function __construct(private PostRepo $r) {}"],
+  ["a resource that says what it stands for in @mixin", "return new R(cache('x'));", "comments r:post_id | posts r:title", { [`${C}R.php`]: "\n/**\n * @mixin Post\n */\nclass R extends \\Illuminate\\Http\\Resources\\Json\\JsonResource { public function toArray($r) { return ['t' => $this->title, 'n' => $this->comments()->count()]; } }" }],
+  ["a join that goes on after on()", "return Post::toBase()->leftJoin('comments as c', function (\\Illuminate\\Database\\Query\\JoinClause $j) { $j->on('c.post_id', '=', 'posts.id')->where('c.body', '=', 1); })->get(['posts.title', 'c.body as b']);", "comments r:body,post_id | posts r:id,title"],
+  ["the database as DatabaseManager", "return $this->db->table('posts')->where('title', 1)->count() + count($this->db->select('select body from comments'));", "comments r:body | posts r:title", {}, "public function __construct(private \\Illuminate\\Database\\DatabaseManager $db) {}"],
+  ["the database as ConnectionInterface", "return $this->db->transaction(fn () => $this->db->table('posts')->update(['title' => 1]));", "posts w:title", {}, "public function __construct(private \\Illuminate\\Database\\ConnectionInterface $db) {}"],
+  ["instanceof with a class of another family", "$p = new Post; if ($p instanceof Comment) { $p->comments()->delete(); } elseif (!$p instanceof Post) { Comment::query()->delete(); } else { Comment::query()->count(); }", "comments d"],
+  ["a global scope that asks for the class of the model", "return Seen::where('title', 1)->count();", "posts r:status,title", scopes],
+  ["withoutGlobalScope", "return Seen::withoutGlobalScope(Vis::class)->where('title', 1)->count();", "posts r:title", scopes],
+  ["withoutGlobalScopes after query()", "return Seen::query()->withoutGlobalScopes([Vis::class])->where('title', 1)->count();", "posts r:title", scopes],
+  ["withSavepointIfNeeded, and create() without values", "return Post::query()->withSavepointIfNeeded(fn () => Post::create());", "posts"],
+  ["a trait that asks for a column that the model has", "return (new Label)->owner();", "comments r:post_id | posts r:id", owned(asks)],
+  ["the same trait on a model without that column", "return (new Bare)->owner();", "", owned(asks)],
+  ["delete() on a disk", "$d = \\Illuminate\\Support\\Facades\\Storage::disk('a'); $d->delete('x'); return $d->exists('x');", ""],
+  ["a condition that a class above keeps", "return One::getInstance()->photos()->get();", "posts r:status,title", kept],
+  ["the same with new", "return (new One)->photos()->get();", "posts r:status,title", kept],
+  ["where() with a function from a property", "return $this->q(fn ($q) => $q->where('title', 1));", "posts r:title", {}, "private $f; private function q(\\Closure $f) { $this->f = $f; return Post::query()->where($this->f)->get(); }"],
+  ["the same with a named argument", "return $this->q(f: fn ($q) => $q->where('title', 1));", "posts r:title", {}, "private $f; private function q(\\Closure $f) { $this->f = $f; return Post::query()->where($this->f)->get(); }"],
+  ["where() with a function from a variable", "$f = fn ($q) => $q->where('title', 1); return Post::query()->where($f)->orWhere($f)->get();", "posts r:title"],
+  ["a function or a column", "$f = request('a') ? fn ($q) => $q->where('title', 1) : 'status'; return Post::query()->where($f, 2)->get();", "posts r:status,title"],
+  ["join() with a function from a variable", "$f = fn ($j) => $j->on('comments.post_id', 'posts.id')->where('comments.body', 1); return Post::query()->join('comments', $f)->get(['title']);", "comments r:body,post_id | posts r:id,title"],
+  ["when(), whereHas() and with() with such a function", "$f = fn ($q) => $q->where('title', 1); return Post::query()->when(request('a'), $f)->whereHas('comments', $f)->with(['comments' => $f])->get();", "comments r:post_id | posts r:title | ?"],
+  ["where() with a function that a method makes", "return Post::query()->where($this->f())->tap($this->f())->get();", "posts r:title", {}, "private function f() { return fn ($q) => $q->where('title', 1); }"],
+  ["a message through an injected Mailer", "$this->m->to('a@b.c')->send(new PostMail(Post::first()));", "comments r:post_id | posts", mail, "public function __construct(private \\Illuminate\\Contracts\\Mail\\Mailer $m) {}"],
+  ["delete() on the job itself", "ServerJob::dispatch();", "posts", { [`${C}ServerJob.php`]: "class ServerJob implements \\Illuminate\\Contracts\\Queue\\ShouldQueue { use \\Illuminate\\Queue\\InteractsWithQueue; public function handle() { if ($this->job) { $this->job->delete(); } Post::query()->count(); } }" }],
+  ["a join there, on the rows without a model", "return $this->r->flags(1);", "comments r:body,post_id | posts r:id,title", { ...injected, [`${C}PostRepo.php`]: injected[`${C}PostRepo.php`].replace(/\}\s*$/, "public function flags(int $a): \\Illuminate\\Support\\Collection { return $this->runQuery(fn () => $this->model->toBase()->leftJoin('comments as o', function (\\Illuminate\\Database\\Query\\JoinClause $join) use ($a) { $join->on('o.post_id', '=', 'posts.id')->where('o.body', '=', $a); })->get(['posts.title', 'o.body as override'])->map(static fn ($row) => [$row->title])); } }") }, "public function __construct(private PostRepo $r) {}"],
+  ["instanceof with a value that can be missing", "return $this->f(Post::first());", "comments d | posts", {}, "private function f(?Post $p) { if ($p instanceof Post) { return 1; } Comment::query()->delete(); return $p instanceof Post ? 1 : 2; }"],
+  ["instanceof with a class below it", "return $this->f(Post::first());", "comments | posts r:title", { "app/Models/Story.php": `${E}class Story extends Post { protected $table = 'posts'; }` }, "private function f(Post $p) { if ($p instanceof \\App\\Models\\Story) { return Comment::count(); } return $p->title; }"],
+  ["a method whose name is partly known", "$b = new Box; $m = 'set' . ucfirst($request->k); $b->$m(1); return 1;", "comments", { [`${C}Box.php`]: "class Box { public function setA($v) { Comment::count(); } public function setB($v) { $this->b = $v; } public function getC() { return Post::count(); } }" }],
+  ["a method whose name is not known", "$b = new Box; $m = $request->k; $b->$m(1); return 1;", "?", { [`${C}Box.php`]: "class Box { public function setA($v) { Comment::count(); } }" }],
+];
+for (const [name, body, expected, files, members] of cases) test(name, () => assert.equal(show(api(body, files, members)), expected));
+
+const Up = (body: string, members = "") => `<?php\nuse Illuminate\\Database\\Schema\\Blueprint; use Illuminate\\Support\\Facades\\{DB, Schema};\nreturn new class extends Illuminate\\Database\\Migrations\\Migration { ${members} public function up(): void { ${body} } };`;
+const columns = (files: Record<string, string>, table: string) => project({ "routes/api.php": "Route::get('/x', fn () => 1);", ...files }).tables.find((t) => t.name === table)?.columns.map((c) => c.name) ?? null;
+
+test("routes on $router, however it was asked for", () => {
+  const { apis, problems } = project({ "routes/api.php": `$router = app()->get('router');
+    $router->prefix('v1')->group(function (\\Illuminate\\Routing\\Router $r): void { $r->get('/a', fn () => 1); $r->group(['prefix' => 'b'], function ($router) { $router->post('/c', fn () => 1); }); });
+    app('router')->get('/d', fn () => 1); $list = collect([]); $list->get('x'); $list->get('/e', fn () => 1);` });
+  assert.deepEqual(apis.map((a) => a.id).sort(), ["GET /api/d", "GET /api/v1/a", "POST /api/v1/b/c"]);
+  assert.deepEqual(problems.map((p) => p.text), ["Routes are made with something that is not known to be the router, so they are not listed"]);
+});
+
+test("constants, lists and helpers in a migration without a name", () => {
+  const files = { "database/migrations/2024_02_01_000000_more.php": Up("Schema::create(self::NAME, function (Blueprint $t) { $t->id(); $t->string(self::OLD); $t->string('gone'); }); foreach (self::BOTH as $name) { $this->mark($name); }",
+    "private const NAME = 'plans'; private const OLD = 'label'; private const BOTH = ['plans', 'tags']; private function mark(string $table): void { Schema::table($table, function (Blueprint $t) { $t->boolean('marked'); }); }"),
+  "database/migrations/2024_02_02_000000_less.php": Up("Schema::table('plans', function (Blueprint $t) { $t->renameColumn(self::OLD, self::NEW); $t->dropColumn([self::GONE]); });", "private const OLD = 'label'; private const NEW = 'title'; private const GONE = 'gone';") };
+  assert.deepEqual(columns(files, "plans")?.sort(), ["id", "marked", "title"]);
+  assert.deepEqual(columns(files, "tags"), ["id", "name", "marked"]);
+});
+
+test("tables in a file of SQL that a migration runs, but only inside the project", () => {
+  const files = { "database/plans.sql": "CREATE TABLE plans (id bigint PRIMARY KEY, title varchar(255) NOT NULL);", "database/migrations/2024_02_01_000000_more.php": Up("DB::unprepared(file_get_contents(__DIR__ . '/../plans.sql'));") };
+  assert.deepEqual(columns(files, "plans"), ["id", "title"]);
+  assert.equal(columns({ ...files, "database/migrations/2024_02_01_000000_more.php": Up("DB::unprepared(file_get_contents('/../../../../../../etc/plans.sql'));") }, "plans"), null);
+});
+
+test("PHP that the parser does not know: names after a spread list, and properties of an interface", () => {
+  const { apis, problems } = project({ "routes/api.php": "Route::get('/x', [\\App\\Http\\Controllers\\X::class, 'go']);",
+    [`${C}Shown.php`]: "interface Shown { const A = 1; /** the title */ public ?string $title { get; } public string|int $id { get; set; } public function go(...$all); }",
+    [`${C}X.php`]: "class X implements Shown { public ?string $title = null; public string|int $id = 1; public function go(...$all) { return $this->count(...[1], by: Post::count()); } private function count($a, $by) { return Comment::count(); } }" });
+  assert.deepEqual(problems, []);
+  assert.equal(show(apis[0]), "comments | posts");
+});

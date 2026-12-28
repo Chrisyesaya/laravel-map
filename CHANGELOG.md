@@ -3,9 +3,24 @@
 ## 1.0.0
 
 Maps of 0.3.0 can miss tables without a warning, against what it promised. This was found by reading five open source
-projects, and then five more.
+projects, then five more, and then four.
 
 ### Fixed
+
+Found in hi.events, Lychee, Coolify and Laravel.io:
+
+- Routes made with `$router`, `app('router')` or a parameter of that type. In hi.events 3 of 548 APIs were listed, without
+  a warning. Routes that are made with something else now give a message.
+- A function that is kept before it is used, as in `where($this->condition)` and `join('comments', $on)`: its columns were
+  left out in silence.
+- Migrations whose table names are constants, lists of constants or arguments of a method of their own, and tables in a
+  file of SQL that a migration runs.
+- Named arguments after a spread list, and properties of an interface: the whole file could not be read.
+- `static` in a class above is the class that was called.
+- The database, the application and the mailer from a constructor, `@mixin` above a resource, `withoutGlobalScope()`,
+  `whereMorphedTo()`, `newInstance()`, and methods whose name is partly known.
+- `$row instanceof Post` is no longer followed when the row can only be of another class. A trait that asks whether a model
+  has a column gives no doubt when the model has none.
 
 Found in Akaunting, Invoice Ninja, Pixelfed, Snipe-IT and Solidtime. Each of these left out tables or columns in silence:
 

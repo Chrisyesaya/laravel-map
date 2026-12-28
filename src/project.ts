@@ -15,8 +15,9 @@ const parser = new phpParser.Engine({
   ast: { withPositions: true, withSource: true },
 } as object);
 
-/** Two places where the parser knows less than PHP 8: "$a instanceof ($b->type())", and "clone (...)" around anything
- * but a variable. Without this, the whole file would be left out. */
+/** Places where the parser knows less than PHP 8: "$a instanceof ($b->type())", "clone (...)" around anything but a
+ * variable, arguments by name after a list that is spread, and properties of interfaces with a type such as ?Album.
+ * Without this, the whole file would be left out. */
 const grammar = (parser as unknown as { parser: Node }).parser;
 const className = grammar.read_class_name_reference, item = grammar.read_expr_item;
 grammar.read_class_name_reference = function (this: Node, ...given: unknown[]) {
@@ -33,6 +34,22 @@ grammar.read_expr_item = function (this: Node, ...given: unknown[]) {
   if (this.token === ",") this.next();
   if (this.expect(")")) this.next();
   return node(changed ? what : this.handleDereferencable(what), changed);
+};
+
+grammar.read_non_empty_argument_list = function (this: Node) { return this.read_function_list(() => this.read_argument(), ","); };
+grammar.read_interface_body = function (this: Node) {
+  const result: Node[] = [], { T_COMMENT, T_DOC_COMMENT, T_ATTRIBUTE, T_CONST, T_FUNCTION } = this.tok;
+  const end = () => { if (this.expect(";")) this.next(); };
+  while (this.token !== this.EOF && this.token !== "}") {
+    if (this.token === T_COMMENT) { result.push(this.read_comment()); continue; }
+    if (this.token === T_DOC_COMMENT) { result.push(this.read_doc_comment()); continue; }
+    const start = this.position(), attributes = this.token === T_ATTRIBUTE ? this.read_attr_list() : [], flags = this.read_member_flags(true);
+    if (this.token === T_CONST) { result.push(...[this.read_constant_list(flags, attributes, start)].flat()); end(); }
+    else if (this.token === T_FUNCTION) { const method = this.read_function_declaration(2, flags, attributes, start); method.parseFlags(flags); result.push(method); end(); }
+    else result.push(this.read_variable_list(flags, attributes, start));
+  }
+  if (this.expect("}")) this.next();
+  return result;
 };
 
 const SKIP = new Set(["vendor", "node_modules", "storage", ".git", "public", "bootstrap/cache"]);
@@ -94,11 +111,8 @@ export class Project {
         const name = ["selfreference", "staticreference"].includes(node.what.kind) || ["self", "static"].includes(text(node.what)) ? klass : this.resolve(file, node.what);
         if (!name) return null;
         if (text(node.offset) === "class") return name;
-        for (const owner of this.ancestry(name)) for (const statement of owner.node.body) {
-          const found = statement.kind === "classconstant" && statement.constants.find((c: Node) => text(c.name) === text(node.offset));
-          if (found) return this.literal(owner.file, found.value, new Map(), owner.name);
-        }
-        return null;
+        const found = this.constant(name, text(node.offset));
+        return found && this.literal(found.owner.file, found.value, new Map(), found.owner.name);
       }
       case "call": {
         const name = text(node.what), given = args(node);
@@ -110,6 +124,15 @@ export class Project {
       }
       default: return null;
     }
+  }
+
+  /** What a constant of a class, or of one that it extends, stands for. */
+  constant(klass: string, name: string): { owner: Klass; value: Node } | null {
+    for (const owner of this.ancestry(klass)) for (const statement of owner.node.body) {
+      const found = statement.kind === "classconstant" && statement.constants.find((c: Node) => text(c.name) === name);
+      if (found) return { owner, value: found.value };
+    }
+    return null;
   }
 
   /** The table of a model: what it says itself, or else what Laravel makes of its name. */
