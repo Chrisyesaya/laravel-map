@@ -136,14 +136,20 @@ export function readSchema(project: Project): { tables: Tables; problems: Proble
             const [name, ...place] = written.split(".").reverse(), key = tables.key(name, connection, place.reverse().join("."));
             if (verb === "create") tables.set(key, { name: key, columns: new Map(), file: file.path, line, connection: connection === tables.usual ? "" : connection, path: place.join(".") });
             if (verb === "drop" || verb === "dropIfExists") tables.delete(key);
+            const retitle = (next: string, table: Table, before: string) => { // foreign keys follow the table
+              tables.delete(before);
+              table.name = tables.key(next, connection);
+              tables.set(table.name, table);
+              for (const one of tables.values()) for (const c of one.columns.values()) if (c.references?.table === before) c.references = { ...c.references, table: table.name };
+            };
             const table = tables.get(key), build = given.at(-1);
             if (verb === "rename") {
               const next = say(given[1]);
-              if (next && table) { tables.delete(key); table.name = tables.key(next, connection); tables.set(table.name, table); }
+              if (next && table) retitle(next, table, key);
             }
             if (verb === "dropColumns") for (const n of given.slice(1).flatMap(strings)) table?.columns.delete(n);
             if ((verb === "create" || verb === "table") && (build?.kind === "closure" || build?.kind === "arrowfunc")) {
-              if (table) blueprint(project, table, build, vars, problems, file, self);
+              if (table) { const next = blueprint(project, table, build, vars, problems, file, self); if (next) retitle(next, table, key); }
               else problems.push({ text: `Schema::table changes ${name}, which no migration creates`, file: file.path, line });
             }
             return;
@@ -179,7 +185,8 @@ function rounds(node: Node, vars: Map<string, Node>): Map<string, Node>[] {
 
 const renamed = (columns: Map<string, Column>, from: string, to: string): Map<string, Column> => new Map([...columns].map(([key, column]) => (key === from ? [to, { ...column, name: to }] : [key, column])));
 
-function blueprint(project: Project, table: Table, closure: Node, vars: Map<string, Node>, problems: Problem[], file: File, self: string | null): void {
+function blueprint(project: Project, table: Table, closure: Node, vars: Map<string, Node>, problems: Problem[], file: File, self: string | null): string | null {
+  let next: string | null = null; // $table->rename("posts")
   const variable = text(closure.arguments[0]?.name);
   const names = (list: Node[], inner: Map<string, Node>) => list.flatMap((n) => (n?.kind === "array" ? n.items.map((i: Node) => i?.value) : [n])).map((n) => project.literal(file, n, inner, self)).filter((n) => n !== null);
   const add = (name: string, type: string, nullable = false) => table.columns.set(name, { name, type, nullable, references: null });
@@ -204,6 +211,7 @@ function blueprint(project: Project, table: Table, closure: Node, vars: Map<stri
     const model = verb === "foreignIdFor" || verb === "dropForeignIdFor" ? project.literal(file, given[0], inner, self) : null;
     if (verb === "timestamps" || verb === "nullableTimestamps" || verb === "timestampsTz") { add("created_at", "timestamp", true); add("updated_at", "timestamp", true); }
     else if (verb === "softDeletes" || verb === "softDeletesTz") add(first ?? "deleted_at", "timestamp", true);
+    else if (verb === "rename" && first) next = first;
     else if (verb === "rememberToken") add("remember_token", "string", true);
     else if (/morphs$/i.test(verb) && !verb.startsWith("drop") && first) { add(`${first}_type`, "string", /nullable/.test(verb)); add(`${first}_id`, "bigint", /nullable/.test(verb)); }
     else if (verb === "renameColumn" && first && names([given[1]], inner).length) table.columns = renamed(table.columns, first, names([given[1]], inner)[0]);
@@ -231,6 +239,7 @@ function blueprint(project: Project, table: Table, closure: Node, vars: Map<stri
       }
     }
   }
+  return next;
 }
 
 // -- models --------------------------------------------------------------------------

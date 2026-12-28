@@ -168,6 +168,14 @@ test("constants, lists and helpers in a migration without a name", () => {
   assert.deepEqual(columns(files, "tags"), ["id", "name", "marked"]);
 });
 
+test("a table that gets another name, and the keys that point to it", () => {
+  const files = { "database/migrations/2024_02_01_000000_more.php": Up("Schema::create('plans', function (Blueprint $t) { $t->id(); $t->string('title'); }); Schema::create('parts', function (Blueprint $t) { $t->id(); $t->foreignId('plan_id')->constrained('plans'); }); Schema::table('plans', function (Blueprint $t) { $t->string('note'); $t->rename('offers'); });") };
+  const { tables } = project({ "routes/api.php": "Route::get('/x', fn () => 1);", ...files });
+  assert.deepEqual(columns(files, "offers"), ["id", "title", "note"]);
+  assert.equal(columns(files, "plans"), null);
+  assert.equal(tables.find((x) => x.name === "parts")?.columns.find((c) => c.name === "plan_id")?.references?.table, "offers");
+});
+
 test("tables in a file of SQL that a migration runs, but only inside the project", () => {
   const files = { "database/plans.sql": "CREATE TABLE plans (id bigint PRIMARY KEY, title varchar(255) NOT NULL);", "database/migrations/2024_02_01_000000_more.php": Up("DB::unprepared(file_get_contents(__DIR__ . '/../plans.sql'));") };
   assert.deepEqual(columns(files, "plans"), ["id", "title"]);
