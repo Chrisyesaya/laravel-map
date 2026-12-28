@@ -29,3 +29,9 @@ const CASES: [body: string, expected: string][] = [
   ["\\Illuminate\\Support\\Facades\\Auth::logoutOtherDevices('x');", "users r:id,password w:password"],
 ];
 for (const [body, expected] of CASES) test(`around an API: ${body}`, () => assert.equal(show(api(`${body} return 1;`, FILES)), expected));
+
+test("a method of a trait of Laravel under another name", () => {
+  const files = { ...FILES, "app/Models/User.php": "class User extends \\Illuminate\\Foundation\\Auth\\User { use \\Illuminate\\Foundation\\Auth\\Access\\Authorizable { can as protected first; } public function can($a, $b = []) { return $this->first($a, $b); } }",
+    "app/Policies/PostPolicy.php": "class PostPolicy { public function edit(User $u, Post $p) { return Tag::where('name', $u->name)->exists(); } }" };
+  assert.equal(show(api("return $request->user()->can('edit', Post::first()) ? 1 : 2;", files)), "posts | tags r:name | users r:name");
+});

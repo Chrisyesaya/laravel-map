@@ -233,6 +233,7 @@ export class Project {
       case "call": {
         const name = text(node.what), given = args(node);
         if (node.what.kind === "staticlookup" && text(node.what.offset) === "modelClass" && [...this.proxies.values()].includes(this.resolve(file, node.what.what))) return this.resolve(file, node.what.what);
+        if (name === "get_class" && given[0]?.kind === "variable" && given[0].name === "this") return klass;
         if (name === "base_path") return given[0] ? all(given)?.replace(/^\/?/, "/") ?? null : "/";
         if (name === "app_path") return given[0] ? all(given)?.replace(/^\/?/, "/app/") ?? null : "/app";
         if (name === "dirname") return given[1] ? null : posix.dirname(deeper(given[0]) ?? "/");

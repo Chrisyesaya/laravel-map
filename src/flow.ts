@@ -1568,7 +1568,7 @@ export class Tracer {
   private property(owner: Value, name: string, scope: Scope, node: Node): Value {
     if (owner.is === "either") return either(owner.options.map((o) => this.property(o, name, scope, node)));
     if ((owner.is === "models" || owner.is === "array" || (owner.is === "row" && owner.many)) && HIGHER.has(name)) return this.element(owner);
-    if (owner.is === "request") return /^(headers|attributes|query|request|cookies|files|server|session|json)$/.test(name) ? OTHER : this.fromAddress(name) ?? UNKNOWN;
+    if (owner.is === "request") return name === "validator" && owner.klass ? owner : /^(headers|attributes|query|request|cookies|files|server|session|json)$/.test(name) ? OTHER : this.fromAddress(name) ?? UNKNOWN;
     if (owner.is === "other" && owner.unknown) return UNKNOWN;
     if (owner.is === "resource" && (name === "collection" || name === "resource")) return owner.inner;
     if (owner.is === "resource") { // $this->post, where the constructor of the resource got it as Post $post
@@ -2548,6 +2548,10 @@ export class Tracer {
       return Object.assign(query, { relation, pivotOf: model, of: owner });
     }
     const own = this.project.method(model.klass.name, name);
+    if (!own) { // use Authorizable { can as canned; } with a trait of Laravel
+      const renamed = this.project.ancestry(model.klass.name).flatMap((k) => k.node.body).filter((n: Node) => n.kind === "traituse").flatMap((n: Node) => n.adaptations ?? []).find((a: Node) => a.kind === "traitalias" && a.as && text(a.as) === name && text(a.method) !== name);
+      if (renamed) return this.onModel(owner, text(renamed.method), node, scope, true);
+    }
     if (own && !above && !this.scoped(model, name)) return this.inline(own, owner, node.arguments, scope, node);
     // Everything else that a query knows, a model hands on to a new query.
     const asks = !["update", "updateQuietly", "delete", "forceDelete", "increment", "decrement", "save", "saveQuietly", "saveOrFail", "push", "restore", "touch", "updateOrFail", "deleteOrFail", "append", "each", "value"].includes(name)

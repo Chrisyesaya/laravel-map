@@ -5,6 +5,7 @@
 export const SETTINGS: Record<string, string> = {
   permission: `<?php return ['table_names' => ['roles' => 'roles', 'permissions' => 'permissions', 'model_has_permissions' => 'model_has_permissions', 'model_has_roles' => 'model_has_roles', 'role_has_permissions' => 'role_has_permissions'],
     'column_names' => ['role_pivot_key' => null, 'permission_pivot_key' => null, 'model_morph_key' => 'model_id', 'team_foreign_key' => 'team_id'], 'teams' => false];`,
+  audit: "<?php return ['user' => ['morph_prefix' => 'user'], 'drivers' => ['database' => ['table' => 'audits', 'connection' => null]]];",
   activitylog: "<?php return ['table_name' => 'activity_log', 'database_connection' => null];",
 };
 
@@ -255,6 +256,16 @@ class AccessToken {
   public function revoke() { return Token::query()->whereKey($this->id)->update(['revoked' => true]); }
   public function __call($method, $arguments) { return Token::query()->find($this->id)->{$method}(...$arguments); }
 }
+class Passport {
+  public static function token() { return new Token; }
+  public static function refreshToken() { return new RefreshToken; }
+  public static function authCode() { return new AuthCode; }
+  public static function client() { return new Client; }
+  public static function tokenModel() { return Token::class; }
+  public static function refreshTokenModel() { return RefreshToken::class; }
+  public static function authCodeModel() { return AuthCode::class; }
+  public static function clientModel() { return Client::class; }
+}
 class PersonalAccessTokenResult { public $accessToken = 'text'; }
 class ClientRepository {
   public function find($id) { return Client::query()->find($id); }
@@ -281,7 +292,7 @@ trait HasApiTokens {
   }
 }
 `;
-for (const name of ["Token", "RefreshToken", "AuthCode", "Client", "AccessToken", "ClientRepository", "HasApiTokens"]) PACKAGES[`Laravel\\Passport\\${name}`] = { place: "vendor/laravel/passport", code: PASSPORT };
+for (const name of ["Token", "RefreshToken", "AuthCode", "Client", "AccessToken", "ClientRepository", "HasApiTokens", "Passport"]) PACKAGES[`Laravel\\Passport\\${name}`] = { place: "vendor/laravel/passport", code: PASSPORT };
 
 // https://github.com/spatie/laravel-permission
 const PERMISSION = `<?php
@@ -590,6 +601,89 @@ trait HasDatabaseNotifications {
 trait Notifiable { use HasDatabaseNotifications; }
 `;
 for (const name of ["Notifiable", "HasDatabaseNotifications", "DatabaseNotification"]) PACKAGES[`Illuminate\\Notifications\\${name}`] = { place: "vendor/laravel/framework", code: NOTIFIED };
+
+// https://github.com/owen-it/laravel-auditing
+const AUDITED = `<?php
+namespace OwenIt\\Auditing\\Models {
+  class Audit extends \\Illuminate\\Database\\Eloquent\\Model {
+    protected $table = '{table:audits}';
+    protected $guarded = [];
+    public function auditable() { return $this->morphTo(); }
+    public function user() { return $this->morphTo('user', '{morph_prefix:user}_type', '{morph_prefix:user}_id'); }
+    public function getModified() { return [$this->old_values, $this->new_values]; }
+    public function getMetadata() { return [$this->event, $this->url, $this->ip_address, $this->user_agent, $this->tags, $this->created_at]; }
+  }
+}
+namespace OwenIt\\Auditing {
+  trait Auditable {
+    public static function bootAuditable() {
+      static::created(fn ($model) => $model->keepAudit('created'));
+      static::updated(fn ($model) => $model->keepAudit('updated'));
+      static::deleted(fn ($model) => $model->keepAudit('deleted'));
+      static::restored(fn ($model) => $model->keepAudit('restored'));
+    }
+    public function audits() { return $this->morphMany({implementation:\\OwenIt\\Auditing\\Models\\Audit}::class, 'auditable'); }
+    protected function keepAudit($event) {
+      $this->audits()->create(['event' => $event, '{morph_prefix:user}_type' => 'x', '{morph_prefix:user}_id' => 1, 'old_values' => [], 'new_values' => [], 'url' => 'x', 'ip_address' => 'x', 'user_agent' => 'x', 'tags' => 'x']);
+    }
+    public static function withoutAuditing($callback, $globally = false) { return $callback(); }
+    public static function disableAuditing() {}
+    public static function enableAuditing() {}
+    public function readyForAuditing() { return true; }
+  }
+}
+`;
+for (const name of ["Auditable", "Models\\Audit"]) PACKAGES[`OwenIt\\Auditing\\${name}`] = { place: "vendor/owen-it/laravel-auditing", code: AUDITED, settings: "config/audit.php" };
+
+// https://github.com/lazychaser/laravel-nestedset
+PACKAGES["Kalnoy\\Nestedset\\NodeTrait"] = { place: "vendor/kalnoy/nestedset", code: `<?php
+namespace Kalnoy\\Nestedset;
+
+trait NodeTrait {
+  public static function bootNodeTrait() {
+    static::creating(function ($model) { $model->keepOrder(); });
+    static::deleting(function ($model) { $model->descendants()->delete(); $model->keepOrder(); });
+  }
+  protected function keepOrder() { static::query()->where('_lft', '>=', 1)->orWhere('_rgt', '>=', 1)->update(['_lft' => 1, '_rgt' => 2]); $this->_lft = 1; $this->_rgt = 2; }
+  public function parent() { return $this->belongsTo(static::class, 'parent_id'); }
+  public function children() { return $this->hasMany(static::class, 'parent_id'); }
+  public function ancestors() { return static::query()->where('_lft', '<', $this->_lft)->where('_rgt', '>', $this->_rgt); }
+  public function descendants() { return static::query()->where('_lft', '>', $this->_lft)->where('_rgt', '<', $this->_rgt); }
+  public function siblings() { return static::query()->where('parent_id', $this->parent_id)->where('id', '<>', $this->id); }
+  public function nextSiblings() { return $this->siblings()->where('_lft', '>', $this->_lft); }
+  public function prevSiblings() { return $this->siblings()->where('_lft', '<', $this->_lft); }
+  public function getAncestors(array $columns = ['*']) { return $this->ancestors()->get(); }
+  public function getDescendants(array $columns = ['*']) { return $this->descendants()->get(); }
+  public function getSiblings(array $columns = ['*']) { return $this->siblings()->get(); }
+  public function makeRoot() { $this->parent_id = null; $this->keepOrder(); return $this; }
+  public function saveAsRoot() { return $this->makeRoot()->save(); }
+  public function appendNode($node) { $node->appendToNode($this)->save(); return true; }
+  public function prependNode($node) { $node->appendToNode($this)->save(); return true; }
+  public function appendToNode($parent) { $this->parent_id = $parent->id; $this->keepOrder(); return $this; }
+  public function prependToNode($parent) { return $this->appendToNode($parent); }
+  public function afterNode($node) { $this->parent_id = $node->parent_id; $this->keepOrder(); return $this; }
+  public function beforeNode($node) { return $this->afterNode($node); }
+  public function insertAfterNode($node) { return $this->afterNode($node)->save(); }
+  public function insertBeforeNode($node) { return $this->afterNode($node)->save(); }
+  public function up($amount = 1) { $this->keepOrder(); return $this->save(); }
+  public function down($amount = 1) { $this->keepOrder(); return $this->save(); }
+  public function refreshNode() { $this->refresh(); }
+  public function isRoot() { return $this->parent_id === null; }
+  public function isLeaf() { return $this->_lft + 1 == $this->_rgt; }
+  public function isDescendantOf($other) { return $this->_lft > $other->_lft && $this->_rgt < $other->_rgt; }
+  public function isAncestorOf($other) { return $other->isDescendantOf($this); }
+  public function isChildOf($other) { return $this->parent_id == $other->id; }
+  public function getDescendantCount() { return $this->_rgt - $this->_lft; }
+  public function scopeWhereDescendantOf($query, $id) { return $query->where('_lft', '>', 1)->where('_rgt', '<', 2); }
+  public function scopeWhereDescendantOrSelf($query, $id) { return $query->where('_lft', '>=', 1)->where('_rgt', '<=', 2); }
+  public function scopeWhereAncestorOf($query, $id) { return $query->where('_lft', '<', 1)->where('_rgt', '>', 2); }
+  public function scopeWhereAncestorOrSelf($query, $id) { return $query->where('_lft', '<=', 1)->where('_rgt', '>=', 2); }
+  public function scopeWhereIsRoot($query) { return $query->whereNull('parent_id'); }
+  public function scopeDefaultOrder($query, $dir = 'asc') { return $query->orderBy('_lft', $dir); }
+  public function scopeReversed($query) { return $query->orderBy('_lft', 'desc'); }
+  public function scopeWithDepth($query, $as = 'depth') { return $query->where('_lft', '>', 0)->where('_rgt', '>', 0); }
+}
+` };
 
 function SANCTUM(): string {
   return `<?php

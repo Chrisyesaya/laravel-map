@@ -210,3 +210,17 @@ test("a migration with helpers for its columns", () => {
 test("names that lead to themselves end", () => {
   assert.equal(columns("$driver = $driver ?? DB::getDriverName(); $a = $a[$a]; if ($driver === 'sqlite') { return; } Schema::create($a, fn ($t) => $t->id()); Schema::create('one', fn ($t) => $t->id());").one, "id");
 });
+
+const AUDITS = { "app/Models/Thing.php": "class Thing extends \\Illuminate\\Database\\Eloquent\\Model { use \\OwenIt\\Auditing\\Auditable; protected $table = 'posts'; protected $guarded = []; }" };
+const TREE = { "app/Models/Thing.php": "class Thing extends \\Illuminate\\Database\\Eloquent\\Model { use \\Kalnoy\\Nestedset\\NodeTrait; protected $guarded = []; public function kids() { return $this->hasMany(get_class($this), 'parent_id'); } }",
+  "database/migrations/2030_01_01_000000_t.php": "return new class extends Migration { public function up() { Schema::create('things', function ($t) { $t->id(); $t->string('name'); $t->nestedSet(); }); } };" };
+const KEPT_BY: [title: string, files: Record<string, string>, body: string, expected: string][] = [
+  ["laravel-auditing: a change is kept", AUDITS, "Thing::first()->update(['title' => 1]); return 1;", "audits w:auditable_id,auditable_type,event,ip_address,new_values,old_values,tags,url,user_agent,user_id,user_type | posts r:id w:title"],
+  ["laravel-auditing: what was kept", AUDITS, "return Thing::first()->audits;", "audits r:auditable_id,auditable_type | posts"],
+  ["nestedset: the parent", TREE, "return Thing::first()->parent->name;", "things r:id,name,parent_id"],
+  ["nestedset: a new row moves the others", TREE, "Thing::create(['name' => 1]); return 1;", "things r:_lft,_rgt w:_lft,_rgt,name"],
+  ["nestedset: all above it", TREE, "return Thing::first()->ancestors()->get();", "things r:_lft,_rgt"],
+  ["a relation to get_class($this)", TREE, "return Thing::first()->kids;", "things r:parent_id"],
+  ["Passport: the model that it is told to use", {}, "\\Laravel\\Passport\\Passport::token()->newQuery()->where('user_id', 1)->update(['revoked' => true]); return 1;", "oauth_access_tokens r:user_id w:revoked"],
+];
+for (const [title, files, body, expected] of KEPT_BY) test(title, () => assert.equal(show(api(body.replaceAll("Thing::", "\\App\\Models\\Thing::"), files)), expected));

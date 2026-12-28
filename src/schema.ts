@@ -238,6 +238,7 @@ function blueprint(project: Project, table: Table, closure: Node, vars: Map<stri
   };
   for (const [node, inner] of visit(closure.body, vars)) {
     if (node.kind !== "call" || seen.has(node)) continue;
+    if (node.what.kind === "staticlookup" && /(^|\\)NestedSet$/.test(text(node.what.what)) && text(node.what.offset) === "columns") { for (const name of ["_lft", "_rgt", "parent_id"]) add(name, "integer", name === "parent_id"); continue; }
     const place = args(node).findIndex((a) => a?.kind === "variable" && a.name === variable), what = node.what;
     if (place !== -1 && depth < 9) { // $this->money($table), Columns::add($table) or $money($table)
       const name = text(what.offset), klass = what.kind === "propertylookup" && what.what.name === "this" ? self : what.kind === "staticlookup" ? (/reference$/.test(what.what.kind) ? self : project.resolve(file, what.what)) : null;
@@ -262,6 +263,7 @@ function blueprint(project: Project, table: Table, closure: Node, vars: Map<stri
     const model = verb === "foreignIdFor" || verb === "dropForeignIdFor" ? project.literal(file, given[0], inner, self) : null;
     if (verb === "timestamps" || verb === "nullableTimestamps" || verb === "timestampsTz") { add("created_at", "timestamp", true); add("updated_at", "timestamp", true); }
     else if (verb === "softDeletes" || verb === "softDeletesTz") add(first ?? "deleted_at", "timestamp", true);
+    else if (verb === "nestedSet") for (const name of ["_lft", "_rgt", "parent_id"]) add(name, "integer", name === "parent_id"); // of kalnoy/nestedset
     else if (verb === "rename" && first) next = first;
     else if (verb === "rememberToken") add("remember_token", "string", true);
     else if (/morphs$/i.test(verb) && !verb.startsWith("drop") && first) { add(`${first}_type`, "string", /nullable/.test(verb)); add(`${first}_id`, "bigint", /nullable/.test(verb)); }
@@ -387,7 +389,7 @@ function relation(project: Project, klass: Klass, name: string, method: Node, mo
     if (node.kind !== "call") continue;
     const { root, calls } = chain(node), first = calls[0];
     if (root?.kind !== "variable" || root.name !== "this" || !first || !RELATIONS.has(first.name)) continue;
-    const given = ordered(first.node, first.name), known = (n: Node) => project.literal(klass.file, n, new Map(), klass.name);
+    const given = ordered(first.node, first.name), known = (n: Node) => project.literal(klass.file, n, new Map(), klass.node.kind === "trait" ? own.klass.name : klass.name);
     const target = known(given[0]) ?? "", other = models.get(target);
     const written = given.map((a) => { const value = known(a); return value === null ? "" : models.get(value)?.table ?? value; }); // a pivot can be given as a class
     const mine = `${snake(own.klass.short)}_id`, theirs = other ? `${snake(other.klass.short)}_id` : "";
