@@ -84,3 +84,12 @@ test("every use of a table is in a map or in the list of code that no API reache
   assert.deepEqual(found.unreached.map((u) => u.name), ["Clean::handle()", "XController::dead()", "XController::__destruct()"]);
   assert.ok(found.unreached.every((u) => u.line > 0));
 });
+
+const NAMES: [string, string][] = [["$p->trashed()", "deleted_at"], ["$p->isDirty('status')", "status"], ["$p->wasChanged(['title', 'status'])", "status,title"], ["$p->isClean('title')", "title"], ["$p->getRawOriginal('title')", "title"],
+  ["$p->offsetGet('title')", "title"], ["$p->getAttributes()['title']", "title"], ["$p->getChanges()['title']", "title"], ["$p->getAttributeValue('title')", "title"]];
+for (const [body, columns] of NAMES) test(`a column that is only named: ${body}`, () => assert.equal(show(api(`$p = Post::withTrashed()->first(); $x = ${body}; return 1;`, {
+  "database/migrations/2030_01_01_000000_d.php": "return new class extends Migration { public function up() { Schema::table('posts', function ($t) { $t->softDeletes(); }); } };",
+  "app/Models/Post.php": "class Post extends \\Illuminate\\Database\\Eloquent\\Model { use \\Illuminate\\Database\\Eloquent\\SoftDeletes; protected $guarded = []; }" })), `posts r:${columns}`));
+for (const call of ["partition('user_id')", "every('user_id')", "some('user_id', 1)", "sole('user_id', 1)", "duplicates('user_id')", "median('user_id')", "doesntContain('user_id', 1)"]) {
+  test(`a column that a list of rows is asked by: ${call}`, () => assert.equal(show(api(`$x = Comment::all()->${call}; return 1;`)), "comments r:user_id"));
+}
