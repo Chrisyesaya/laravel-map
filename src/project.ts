@@ -324,15 +324,40 @@ export function chain(node: Node): { root: Node; calls: { name: string; args: No
   return { root: at, calls };
 }
 
-const IRREGULAR: Record<string, string> = { person: "people", child: "children", man: "men", woman: "women", mouse: "mice", datum: "data", index: "indices", matrix: "matrices" };
-const UNCOUNTED = new Set(["equipment", "information", "news", "series", "species", "feedback", "metadata", "sheep", "fish", "police"]);
+/** The rules by which Laravel names the table of a model, from doctrine/inflector (MIT, Copyright (c) 2006-2015 Doctrine Project). */
+const IRREGULAR = new Map("abuse:abuses alga:algae atlas:atlases avalanche:avalanches axis:axes axe:axes beef:beefs blouse:blouses brother:brothers brownie:brownies cache:caches cafe:cafes canvas:canvases cave:caves chateau:chateaux child:children cookie:cookies corpus:corpuses cow:cows criterion:criteria curriculum:curricula curve:curves demo:demos die:dice domino:dominoes echo:echoes emphasis:emphases epoch:epochs foe:foes foot:feet fungus:fungi ganglion:ganglions gas:gases genie:genies genus:genera goose:geese graffito:graffiti grave:graves hippopotamus:hippopotami hoax:hoaxes hoof:hoofs human:humans iris:irises larva:larvae leaf:leaves lens:lenses loaf:loaves man:men medium:media memorandum:memoranda money:monies mongoose:mongooses motto:mottoes move:moves mythos:mythoi neurosis:neuroses niche:niches niveau:niveaux nucleus:nuclei numen:numina nursery:nurseries oasis:oases occiput:occiputs octopus:octopuses opus:opuses ox:oxen passerby:passersby penis:penises person:people plateau:plateaux safe:safes save:saves sex:sexes sieve:sieves soliloquy:soliloquies stadium:stadiums syllabus:syllabi testis:testes thief:thieves tooth:teeth tornado:tornadoes trilby:trilbys turf:turfs valve:valves volcano:volcanoes wave:waves zombie:zombies".split(" ").map((p) => p.split(":") as [string, string]));
+const UNCOUNTED = new Set("advice aircraft amoyese art audio baggage bison borghese bream breeches britches buffalo butter cantus carp cattle chassis clippers clothing coal cod coitus compensation congoese contretemps coreopsis corps cotton data debris deer diabetes djinn education eland elk emoji equipment evidence faroese feedback fish flounder flour foochowese food furniture gallows genevese genoese gilbertese gold headquarters herpes hijinks homework hottentotese impatience information innings jackanapes jeans jedi kin kiplingese knowledge kongoese leather love lucchese luggage mackerel maltese management metadata mews money moose mumps music nankingese news nexus niasese nutrition offspring oil patience pekingese piedmontese pincers pistoiese plankton pliers pokemon police polish portuguese proceedings progress rabies rain research rhinoceros rice salmon sand sarawakese scissors series shavese shears sheep siemens silk sms soap spam species staff sugar swine talent toothpaste traffic travel trousers trout tuna us vermontese vinegar weather wenchowese wheat whiting wildebeest wood wool yengeese people trivia media recommended related".split(" "));
+const PLURALS: [RegExp, string][] = [
+  [/(s)tatus$/i, "$1tatuses"],
+  [/(quiz)$/i, "$1zes"],
+  [/^(ox)$/i, "$1en"],
+  [/([m|l])ouse$/i, "$1ice"],
+  [/(matr|vert|ind)(ix|ex)$/i, "$1ices"],
+  [/(x|ch|ss|sh)$/i, "$1es"],
+  [/([^aeiouy]|qu)y$/i, "$1ies"],
+  [/(hive|gulf)$/i, "$1s"],
+  [/(?:([^f])fe|([lr])f)$/i, "$1$2ves"],
+  [/sis$/i, "ses"],
+  [/([ti])um$/i, "$1a"],
+  [/(tax)on$/i, "$1a"],
+  [/(c)riterion$/i, "$1riteria"],
+  [/(p)erson$/i, "$1eople"],
+  [/(m)an$/i, "$1en"],
+  [/(c)hild$/i, "$1hildren"],
+  [/(f)oot$/i, "$1eet"],
+  [/(buffal|her|potat|tomat|volcan)o$/i, "$1oes"],
+  [/(alumn|bacill|cact|foc|fung|nucle|radi|stimul|syllab|termin|vir)us$/i, "$1i"],
+  [/us$/i, "uses"],
+  [/(alias)$/i, "$1es"],
+  [/(analys|ax|cris|test|thes)is$/i, "$1es"],
+  [/s$/i, "s"],
+];
 export function plural(word: string): string {
-  const [, head, last] = /^(.*?)([^_]+)$/.exec(word) ?? ["", "", word];
-  if (UNCOUNTED.has(last)) return word;
-  if (IRREGULAR[last]) return head + IRREGULAR[last];
-  if (/[^aeiou]y$/.test(last)) return `${head}${last.slice(0, -1)}ies`;
-  if (/(s|x|z|ch|sh)$/.test(last)) return `${head}${last}es`;
-  return `${head}${last}s`;
+  const [, head, last] = /^(.*?)([^_]*)$/.exec(word) ?? ["", "", word], low = last.toLowerCase();
+  if (UNCOUNTED.has(low) || /\wmedia$|\wware$/.test(low)) return word;
+  if (IRREGULAR.has(low)) return head + IRREGULAR.get(low);
+  const [ending, put] = PLURALS.find(([r]) => r.test(last)) ?? [/$/, "s"];
+  return head + last.replace(ending, put);
 }
 export function singular(word: string): string {
   if (word.endsWith("ies")) return `${word.slice(0, -3)}y`;

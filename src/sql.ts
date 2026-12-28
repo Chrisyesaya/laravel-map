@@ -36,7 +36,7 @@ export function tokenize(sql: string): Token[] {
     if (m[1] !== undefined) top.push({ kind: "text", text: m[1] });
     else if (m[2] ?? m[3] ?? m[4]) top.push({ kind: "name", text: (m[2] ?? m[3] ?? m[4]).replaceAll('""', '"') });
     else if (m[5]) top.push({ kind: "hole", text: HOLE });
-    else if (m[6]) top.push({ kind: "word", text: m[6] });
+    else if (m[6]) top.push(/^from$/i.test(m[6]) && is(top.at(-1), "distinct") ? { kind: "symbol", text: "=" } : { kind: "word", text: m[6] }); // a IS DISTINCT FROM b
     else if (m[7]) top.push({ kind: "text", text: m[7] });
     else if (m[9] === "(") { const inner: Token[] = []; top.push({ kind: "group", text: "(", inner }); stack.push(inner); }
     else if (m[9] === ")") { if (stack.length > 1) stack.pop(); }

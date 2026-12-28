@@ -64,6 +64,7 @@ test("names that are not tables or columns", () => {
   assert.deepEqual(show("SELECT SUM(views) total, user_id FROM posts GROUP BY user_id HAVING SUM(views) > 1 ORDER BY total"), { posts: "read r:user_id,views" });
   assert.deepEqual(show("SELECT u.name FROM users u, LATERAL jsonb_each(u.data) e WHERE e.value = 1"), { users: "read r:data,name" });
   assert.deepEqual(show("SELECT p.id FROM posts p FORCE INDEX (idx) WHERE p.title LIKE '%from x%' -- from y\n AND 1 = 1 /* from z */"), { posts: "read r:id,title" });
+  assert.deepEqual(show("SELECT id FROM posts WHERE user_id IS NOT DISTINCT FROM editor_id AND a IS DISTINCT FROM b"), { posts: "read r:a,b,editor_id,id,user_id" });
   assert.deepEqual(show("SELECT TOP 5 body FROM comments"), { comments: "read r:body" });
 });
 
