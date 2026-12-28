@@ -266,6 +266,12 @@ class Passport {
   public static function authCodeModel() { return AuthCode::class; }
   public static function clientModel() { return Client::class; }
 }
+class Guard {
+  public function handle($request, $next) {
+    Client::where('revoked', false)->find(1);
+    Token::query()->whereKey(1)->where('revoked', false)->exists();
+  }
+}
 class PersonalAccessTokenResult { public $accessToken = 'text'; }
 class ClientRepository {
   public function find($id) { return Client::query()->find($id); }
@@ -292,7 +298,7 @@ trait HasApiTokens {
   }
 }
 `;
-for (const name of ["Token", "RefreshToken", "AuthCode", "Client", "AccessToken", "ClientRepository", "HasApiTokens", "Passport"]) PACKAGES[`Laravel\\Passport\\${name}`] = { place: "vendor/laravel/passport", code: PASSPORT };
+for (const name of ["Token", "RefreshToken", "AuthCode", "Client", "AccessToken", "ClientRepository", "HasApiTokens", "Passport", "Guard"]) PACKAGES[`Laravel\\Passport\\${name}`] = { place: "vendor/laravel/passport", code: PASSPORT };
 
 // https://github.com/spatie/laravel-permission
 const PERMISSION = `<?php
@@ -696,6 +702,13 @@ class PersonalAccessToken extends \\Illuminate\\Database\\Eloquent\\Model {
   public static function findToken($token) { return static::where('token', $token)->first(); }
   public function can($ability) { return true; }
   public function cant($ability) { return false; }
+}
+class Guard {
+  public function handle($request, $next) {
+    $token = PersonalAccessToken::findToken('x');
+    $valid = $token->expires_at === null;
+    $token->forceFill(['last_used_at' => now()])->save();
+  }
 }
 class NewAccessToken {
   public $accessToken;

@@ -105,6 +105,15 @@ Found in Krayin, Pterodactyl and OpnForm:
   the columns `id` and `artist_id` were missing from the tables `albums` and `artists`.
 - Migrations that take names from the settings, as in `Schema::create(config('permission.table_names')['roles'], ...)`, and
   those with a method for some of their columns, as in `$this->money($table)`. In Koel five tables were missing.
+- Observers and functions at a change of a row that were registered in any way but the plainest: `$observers` of a service
+  provider, a loop over models, `Post::created(...)` outside the model, `static::created([static::class, 'log'])`,
+  `registerModelEvent()` and others. **They were left out without a word.** In Pelican this hid the activity log of 22
+  APIs. What cannot be known now says *Not certain*.
+- What a provider registers under a name: `Validator::extend()`, `RateLimiter::for()`, `Auth::viaRequest()`, `mixin()`,
+  macros on facades, `addGlobalScope()` and `$app->extend()`.
+- Channels of a notification, and `routeNotificationForMail()` and the like.
+- Middleware `auth:sanctum` and guards of Passport now name the tables of their tokens, apart from those of the API.
+- `Route::resource('admin/tokens', ...)` had `{admin/token}` in its address instead of `{token}`.
 - An event that dispatches itself, as in `PostSeen::dispatch($post)`, when it is not in a folder `Events`; the condition of
   `dispatchIf()`, which was taken for the first value; and jobs in `withChain()`.
 - `Artisan::call('tags:clean')` of a command in the project, the rows behind `$user->unreadNotifications`, and what

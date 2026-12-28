@@ -2,6 +2,7 @@
 import { existsSync, readdirSync, realpathSync } from "node:fs";
 import { join as path, posix, relative } from "node:path";
 import { args, chain, isString, plural, singular, snake, strings, studly, text, walk } from "./project.ts";
+import { hang, hangAll, scopeClass } from "./hooks.ts";
 import { readDdl } from "./sql.ts";
 import type { File, Klass, Node, Project } from "./project.ts";
 
@@ -17,7 +18,7 @@ export interface Relation { name: string; kind: string; model: string; pivot: st
   through?: { table: string; keys: string[] } }
 export interface Model { klass: Klass; hidden: string[]; table: string; key: string; fillable: string[]; guarded: string[] | null; softDeletes: boolean; relations: Map<string, Relation>; observers: string[]; connection: string;
   /** Functions in booted(): after which event, and what they do. */
-  hooks: { event: string; file: File; klass: Klass; node: Node }[]; events: Map<string, string>;
+  hooks: { event: string; file: File; klass: Klass | null; /** Null when it is not known what runs. */ node: Node | null; line: number; /** The class whose method this is, when it is not a function. */ on?: string; /** Variables around the function that it uses. */ outer?: [string, Node][] }[]; events: Map<string, string>;
   /** Conditions that Laravel adds to every query. */
   scopes: { file: File; klass: Klass; node: Node }[] }
 export interface Route { method: string; uri: string; middleware: string[]; /** Middleware that the route leaves out. */ without: string[]; /** The group that Laravel puts around the whole file. */ stack: string; name: string | null; file: File; line: number;
@@ -316,7 +317,7 @@ export function readModels(project: Project): Map<string, Model> {
     for (const klass of project.ancestry(model.klass.name).flatMap((k) => [k, ...project.traits(k)])) {
       for (const node of klass.node.body) {
         if (node.kind !== "method" || !node.body) continue;
-        if (/^boot/.test(text(node.name))) booted(project, model, klass, node);
+        if (/^boot/.test(text(node.name))) { booted(project, model, klass, node); hang(project, models, klass.file, klass, model, node.body); }
         const found = relation(project, klass, text(node.name), node, models, model);
         if (found && !model.relations.has(found.name)) model.relations.set(found.name, found);
       }
@@ -333,16 +334,7 @@ export function readModels(project: Project): Map<string, Model> {
       if (attribute.name.split("\\").at(-1) === "ScopedBy") for (const n of walk(attribute.args)) if (n.kind === "staticlookup") scopeClass(project, model, project.resolve(klass.file, n.what));
     }
   }
-  // Product::observe(ProductObserver::class) in a service provider
-  for (const file of project.files) {
-    for (const node of walk(file.tree)) {
-      if (node.kind !== "call" || node.what.kind !== "staticlookup" || text(node.what.offset) !== "observe") continue;
-      const model = models.get(project.resolve(file, node.what.what));
-      for (const item of args(node).flatMap((a) => (a.kind === "array" ? a.items.map((i: Node) => i.value) : [a]))) {
-        if (model && item.kind === "staticlookup") model.observers.push(project.resolve(file, item.what));
-      }
-    }
-  }
+  hangAll(project, models);
   return models;
 }
 
@@ -352,23 +344,16 @@ function dispatched(project: Project, klass: Klass): Map<string, string> {
   return new Map((list?.kind === "array" ? list.items : []).filter((i: Node) => isString(i?.key) && i.value.kind === "staticlookup").map((i: Node) => [i.key.value, project.resolve(klass.file, i.value.what)]));
 }
 
-const HOOKS = new Set(["retrieved", "creating", "created", "updating", "updated", "saving", "saved", "deleting", "trashed", "deleted", "restoring", "restored", "forceDeleting", "forceDeleted"]);
-/** static::created(function ($row) { ... }) and static::addGlobalScope(...) */
+/** static::addGlobalScope(...) */
 function booted(project: Project, model: Model, klass: Klass, method: Node): void {
   for (const node of walk(method.body)) {
     if (node.kind !== "call" || node.what.kind !== "staticlookup" || !["staticreference", "selfreference"].includes(node.what.what.kind)) continue;
     const name = text(node.what.offset), given = args(node);
-    const last = given.at(-1), inner = last?.kind === "call" ? args(last)[0] : last; // queueable(fn () => ...)
-    if (HOOKS.has(name) && (inner?.kind === "closure" || inner?.kind === "arrowfunc")) model.hooks.push({ event: name, file: klass.file, klass, node: inner });
-    if (name === "observe") for (const n of walk(given)) if (n.kind === "staticlookup") model.observers.push(project.resolve(klass.file, n.what));
+    const last = given.at(-1);
     if (name !== "addGlobalScope") continue;
     if (last?.kind === "closure" || last?.kind === "arrowfunc") model.scopes.push({ file: klass.file, klass, node: last });
     if (last?.kind === "new" && last.what.kind === "name") scopeClass(project, model, project.resolve(klass.file, last.what));
   }
-}
-function scopeClass(project: Project, model: Model, name: string): void {
-  const found = project.method(name, "apply");
-  if (found) model.scopes.push({ file: found.owner.file, klass: found.owner, node: found.node });
 }
 
 function observed(project: Project, klass: Klass): string[] {
@@ -555,12 +540,13 @@ export function readRoutes(project: Project): { routes: Route[]; problems: Probl
       for (const [name, target] of list) {
         const written = say(name), klass = handler(project, file, target, group, "");
         if (written === null || klass.kind !== "method") { problems.push({ text: "A resource route is not written out", file: file.path, line }); continue; }
-        const parts = written.split("."), last = parts.at(-1)!;
-        const base = parts.map((p, i) => (i < parts.length - 1 ? `${p}/{${label(p)}}` : p)).join("/");
+        const cut = written.lastIndexOf("/") + 1, before = written.slice(0, cut); // "admin/tokens" has {token}, not {admin/token}
+        const parts = written.slice(cut).split("."), last = parts.at(-1)!;
+        const base = before + parts.map((p, i) => (i < parts.length - 1 ? `${p}/{${label(p)}}` : p)).join("/");
         const all = single ? [...SINGLE, ...(has("creatable") ? [["GET", "/create", "create"], ["POST", "", "store"]] : []), ...(has("creatable") || has("destroyable") ? [["DELETE", "", "destroy"]] : [])] : RESOURCE;
         for (const [method, uri, call] of all) {
           if ((api && ["create", "edit"].includes(call)) || (only.length && !only.includes(call)) || except.includes(call)) continue;
-          push(method, (has("shallow") && uri.includes("*") ? last : base) + uri.replace("*", label(last)), { kind: "method", klass: klass.klass, method: call });
+          push(method, (has("shallow") && uri.includes("*") ? before + last : base) + uri.replace("*", label(last)), { kind: "method", klass: klass.klass, method: call });
         }
       }
       return;
