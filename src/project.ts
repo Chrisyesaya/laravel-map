@@ -3,12 +3,13 @@ import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { join, posix, relative, resolve } from "node:path";
 import phpParser from "php-parser";
+import { PACKAGES } from "./packages.ts";
 
 /** A node of the PHP syntax tree. The parser has no useful types, so its fields stay open. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export type Node = any;
 
-export interface File { path: string; namespace: string; uses: Map<string, string>; tree: Node; source: string }
+export interface File { path: string; namespace: string; uses: Map<string, string>; tree: Node; source: string; /** Not a file of the project, but the description of a package. */ described?: boolean }
 export interface Klass { name: string; short: string; file: File; node: Node; parent: string | null; interfaces: string[]; traits: string[] }
 
 const parser = new phpParser.Engine({
@@ -64,6 +65,8 @@ export class Project {
   root: string;
   files: File[] = [];
   classes = new Map<string, Klass>();
+  /** Classes that stand for a model, with that model. */
+  private proxies = new Map<string, string>();
   /** Functions outside classes, by their full name in lower case. */
   functions = new Map<string, { file: File; node: Node }>();
   /** Files that could not be read, with the reason. They are reported, not ignored. */
@@ -87,6 +90,15 @@ export class Project {
     for (const place of ["app", "routes", "database/migrations", "bootstrap", "src", "Modules", "modules", "config/auth.php", ...this.autoloaded()]) {
       const path = join(root, place);
       if (place.endsWith(".php")) { if (existsSync(path)) this.open(path, local(root, path)); } else this.walk(path);
+    }
+    for (const { parent } of [...this.classes.values()]) {
+      const known = parent && !this.classes.has(parent) ? PACKAGES[parent] : undefined;
+      if (known) this.scan({ path: known.place, namespace: "", uses: new Map(), tree: parser.parseCode(known.code, known.place), source: known.code, described: true });
+    }
+    // PostProxy::modelClass() and PostProxy::find() of the package Concord, which Bagisto and Krayin use, are those of Post.
+    for (const { name, parent } of this.classes.values()) {
+      const model = name.replace(/Proxy$/, "");
+      if (parent === "Konekt\\Concord\\Proxies\\ModelProxy" && model !== name && this.classes.has(model)) this.proxies.set(name, model);
     }
   }
 
@@ -127,6 +139,7 @@ export class Project {
       }
       case "call": {
         const name = text(node.what), given = args(node);
+        if (node.what.kind === "staticlookup" && text(node.what.offset) === "modelClass" && [...this.proxies.values()].includes(this.resolve(file, node.what.what))) return this.resolve(file, node.what.what);
         if (name === "base_path") return given[0] ? all(given)?.replace(/^\/?/, "/") ?? null : "/";
         if (name === "app_path") return given[0] ? all(given)?.replace(/^\/?/, "/app/") ?? null : "/app";
         if (name === "dirname") return given[1] ? null : posix.dirname(deeper(given[0]) ?? "/");
@@ -179,6 +192,11 @@ export class Project {
     }
     const file: File = { path: place, namespace: "", uses: new Map(), tree, source };
     this.files.push(file);
+    this.scan(file);
+  }
+
+  /** The classes and functions of a file. */
+  private scan(file: File): void {
     const scan = (nodes: Node[]) => {
       for (const node of nodes) {
         if (node.kind === "namespace") { file.namespace = node.name; scan(node.children); }
@@ -193,7 +211,7 @@ export class Project {
         if (["class", "interface", "trait", "enum"].includes(node.kind)) this.addClass(file, node);
       }
     };
-    scan(tree.children);
+    scan(file.tree.children);
   }
 
   /** A class without a name, as in "new class { ... }", known by where it stands. */
@@ -217,11 +235,11 @@ export class Project {
   /** The full name of a class as it is written in this file. */
   resolve(file: File, node: Node): string {
     const written = text(node);
-    if (written.startsWith("\\")) return written.slice(1);
+    if (written.startsWith("\\")) return this.proxies.get(written.slice(1)) ?? written.slice(1);
     const [first, ...rest] = written.split("\\");
     const used = file.uses.get(first);
-    if (used) return [used, ...rest].join("\\");
-    return file.namespace ? `${file.namespace}\\${written}` : written;
+    const full = used ? [used, ...rest].join("\\") : file.namespace ? `${file.namespace}\\${written}` : written;
+    return this.proxies.get(full) ?? full;
   }
 
   /** A class and everything it extends, as far as the project contains it. */

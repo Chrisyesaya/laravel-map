@@ -62,6 +62,18 @@ Found in Akaunting, Invoice Ninja, Pixelfed, Snipe-IT and Solidtime. Each of the
 - A function that is handed to a package, and uses a table only through another method.
 - Pixelfed could not be read to the end, and now takes half a minute.
 
+Found in Krayin, Pterodactyl and OpnForm:
+
+- Relations in a variable, as in `Post::with($relations)`, `load($relations)` and `whereHas($name)`, were left out in silence,
+  and so were the columns of `where($conditions)` when these are lists in a variable, as in `[['views', '>', 3]]`.
+- Migrations in several folders were read folder by folder. They now run in the order of their names, as in Laravel. A column
+  could be missing, or be there although it was dropped.
+- `require 'more.php'` in a file of routes, for the one next to it.
+- Words of `GRANT SELECT, CREATE ... ON` and `dual` were listed as tables.
+- Repositories that extend `Prettus\Repository\Eloquent\BaseRepository` (l5-repository) are followed, and so are the proxies
+  of models of Concord, which Krayin and Bagisto use. Of 257 APIs of Krayin, 163 are now complete instead of 38.
+- `count()`, `exists()` and `pluck()` no longer list the relations of `with()`: Laravel does not load them there.
+
 Found with CodeQL:
 
 - A file could be written so that reading it never ended, with many attributes behind `@mixin`. This matters when you read code

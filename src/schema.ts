@@ -100,7 +100,9 @@ export function readSchema(project: Project): { tables: Tables; problems: Proble
   for (const name of existsSync(dumps) ? readdirSync(dumps).sort() : []) {
     if (/\.(sql|dump)$/.test(name)) plain(project.read(path(dumps, name)), "", `database/schema/${name}`, 1);
   }
-  for (const file of project.files.filter((f) => f.path.startsWith("database/migrations/") || /\/[Mm]igrations\//.test(f.path))) {
+  // Laravel runs them in the order of their names, whatever folder they are in.
+  const migrations = project.files.filter((f) => f.path.startsWith("database/migrations/") || /\/[Mm]igrations\//.test(f.path)), called = (f: File) => posix.basename(f.path);
+  for (const file of migrations.sort((a, b) => (called(a) < called(b) ? -1 : called(a) > called(b) ? 1 : 0))) {
     for (const klass of walk(file.tree)) {
       if (klass.kind !== "class") continue;
       const method = (name: string) => klass.body.find((n: Node) => n.kind === "method" && text(n.name) === name);
@@ -393,6 +395,12 @@ export function readRoutes(project: Project): { routes: Route[]; problems: Probl
     open.pop();
   };
 
+  /** require "more.php" without a folder means the one next to it. */
+  const beside = (file: File, written: string | null): string | null => {
+    const near = written && !written.startsWith("/") ? posix.join(posix.dirname(file.path), written) : null;
+    return near && project.files.some((f) => f.path === near) ? near : written;
+  };
+
   const statements = (file: File, nodes: Node[], group: Group): void => {
     for (const node of nodes) {
       if (!node) continue;
@@ -407,7 +415,7 @@ export function readRoutes(project: Project): { routes: Route[]; problems: Probl
     const say = (n: Node) => project.literal(file, n, outer.vars), held = (n: Node): Node => (n?.kind === "variable" ? outer.vars.get(n.name) ?? n : n);
     const names = (n: Node): string[] => { const list = held(n); return (list?.kind === "array" ? list.items.map((i: Node) => i?.value) : [list]).map(say).filter((s: string | null) => s !== null); };
     if (node?.kind === "assign" && node.left.kind === "variable") { outer.vars.set(node.left.name, node.right); expression(file, node.right, outer); return; }
-    if (node?.kind === "include") { const place = say(node.target); if (place) load(place, outer, file, node.loc.start.line); return; }
+    if (node?.kind === "include") { const place = beside(file, say(node.target)); if (place) load(place, outer, file, node.loc.start.line); return; }
     /** A function or macro that makes routes, with what it is given. */
     const run = (made: { file: File; node: Node }, given: Node[], group: Group): void => {
       if (running.includes(made.node)) return;
@@ -507,7 +515,7 @@ export function readRoutes(project: Project): { routes: Route[]; problems: Probl
   for (const file of own) {
     for (const node of walk(file.tree)) {
       const place = node.kind === "include" ? node.target : node.kind === "call" && text(node.what.offset) === "group" ? args(node).at(-1) : null;
-      const found = place && project.literal(file, place);
+      const written = place && project.literal(file, place), found = node.kind === "include" ? beside(file, written) : written;
       if (found) inner.add(posix.normalize(found).replace(/^\//, ""));
     }
   }

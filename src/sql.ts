@@ -61,7 +61,8 @@ type Source = { real: string } | { fields: Map<string, Ref[]> };
 /** The same statement is read once, however many APIs use it. */
 const READ = new Map<string, Sql>();
 export function readSql(sql: string): Sql {
-  const known = READ.get(sql), result = known ?? parse(sql);
+  // Rights, users and settings of the database are not tables of the project.
+  const known = READ.get(sql), result = known ?? parse(/^\s*(grant|revoke|flush|show|kill|(create|alter|drop)\s+(user|role|database|schema))\b/i.test(sql) ? "" : sql);
   if (!known) { if (READ.size > 5000) READ.clear(); READ.set(sql, result); }
   return result;
 }
@@ -276,6 +277,7 @@ function parse(sql: string): Sql {
     const fields = query(statement, new Map(), true);
     if (fields.size) result.fields = new Map([...fields].filter(([k]) => !k.startsWith("*")));
   }
+  result.tables = result.tables.filter((t) => t.name.toLowerCase() !== "dual"); // SELECT 1 FROM dual
   return result;
 }
 

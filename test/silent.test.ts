@@ -29,7 +29,7 @@ const cases: [name: string, body: string, expected: string, files?: Record<strin
   // -- the method has no code that can be read
   ["a method that does not exist", "return $this->missing();", "?"],
   ["a method of a model that a package adds", "Post::find(1)->assignRole('x'); return 1;", "posts r:id | ?"],
-  ["a repository of a package", "return $this->posts->find(1);", "?", { "app/Repositories/Posts.php": "class Posts extends \\Prettus\\Repository\\Eloquent\\BaseRepository { public function model() { return Post::class; } }" }, "public function __construct(private \\App\\Repositories\\Posts $posts) {}"],
+  ["a repository of a package", "return $this->posts->find(1);", "?", { "app/Repositories/Posts.php": "class Posts extends \\Acme\\Repository\\BaseRepository { public function model() { return Post::class; } }" }, "public function __construct(private \\App\\Repositories\\Posts $posts) {}"],
   ["__call hands on to a model", "return (new Proxy)->count();", "posts", { [`${C}Proxy.php`]: "class Proxy { public function __call($name, $arguments) { return Post::query()->{$name}(...$arguments); } }" }],
   ["a facade of the project", "return Stats::total();", "posts", { [`${C}Stats.php`]: "class Stats extends \\Illuminate\\Support\\Facades\\Facade { protected static function getFacadeAccessor() { return Counter::class; } }", [`${C}Counter.php`]: "class Counter { public function total() { return Post::count(); } }" }],
   ["a facade with a name that is not known", "return Stats::total();", "?", { [`${C}Stats.php`]: "class Stats extends \\Illuminate\\Support\\Facades\\Facade { protected static function getFacadeAccessor() { return 'stats'; } }", [`${C}Counter.php`]: "class Counter { public function total() { return Post::count(); } }" }],

@@ -1,0 +1,67 @@
+// Projects that build on common packages, and the ways of writing that were found with them in Krayin and Pterodactyl.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { api, flat, project, show } from "./build.ts";
+
+const C = "app/Http/Controllers/", R = "app/Repositories/";
+const Posts = (inside = "") => ({ [`${R}Posts.php`]: `class Posts extends \\Prettus\\Repository\\Eloquent\\BaseRepository { public function model() { return Post::class; } ${inside} }` });
+const given = "public function __construct(private \\App\\Repositories\\Posts $posts) {}";
+
+const CASES: [title: string, body: string, expected: string, inside?: string][] = [
+  ["find()", "return $this->posts->find(1);", "posts r:id"],
+  ["findWhere()", "return $this->posts->findWhere(['title' => 1, ['views', '>', 3]])->count();", "posts r:title,views"],
+  ["findByField() and first()", "return $this->posts->findByField('title', 'x')->first()->views;", "posts r:title,views"],
+  ["create()", "$this->posts->create(['title' => 1]); return 1;", "posts w:title"],
+  ["update()", "$this->posts->update(['title' => 1], 5); return 1;", "posts r:id w:title"],
+  ["delete()", "$this->posts->delete(5); return 1;", "posts r:id d"],
+  ["deleteWhere()", "$this->posts->deleteWhere(['title' => 1]); return 1;", "posts r:title d"],
+  ["with() and a relation", "return $this->posts->with('user')->paginate(5);", "posts r:user_id | users r:id"],
+  ["a scope for the query", "return $this->posts->scopeQuery(fn ($q) => $q->where('status', 1)->orderBy('views'))->count();", "posts r:status,views"],
+  ["a criterion of the project", "return $this->posts->pushCriteria(new Newest)->count();", "posts r:created_at"],
+  ["a method that it hands on to the model", "return $this->posts->leftJoin('users', 'users.id', '=', 'posts.user_id')->where('users.email', 1)->count();", "posts r:user_id | users r:email,id"],
+  ["a method of the project that uses the one above", "return $this->posts->create(['title' => 1]);", "comments w:body,post_id | posts r:id w:title", "public function create(array $a) { $p = parent::create($a); Comment::create(['post_id' => $p->id, 'body' => 'x']); return 1; }"],
+  ["the model in a method of the project", "return $this->posts->hot();", "posts r:views", "public function hot() { $this->applyCriteria(); $n = $this->model->where('views', 9)->count(); $this->resetModel(); return $n; }"],
+];
+for (const [title, body, expected, inside] of CASES) test(`a repository of l5-repository: ${title}`, () => {
+  const one = api(body, { ...Posts(inside), [`${C}Newest.php`]: "class Newest { public function apply($model, $repository) { return $model->latest(); } }" }, given);
+  assert.equal(show(one), expected);
+  for (const s of flat(one.steps)) assert.match(s.file, /^(app|routes)\//); // never a file that does not exist
+});
+
+test("the same method of such a repository, called in two places, is shown at both", () => {
+  const one = api("$this->posts->find(1);\n$this->posts->find(1); return 1;", Posts(), given);
+  assert.equal(new Set(flat(one.steps).filter((s) => s.table).map((s) => s.line)).size, 2);
+});
+
+test("a method of such a repository that is not known is still said", () => assert.match(show(api("return $this->posts->findNewest();", Posts(), given)), /\?$/));
+
+test("a proxy of Concord stands for its model, also in a relation, and a contract for the one class behind it", () => {
+  const files = {
+    "app/Models/GroupProxy.php": "class GroupProxy extends \\Konekt\\Concord\\Proxies\\ModelProxy {}", "app/Contracts/Group.php": "interface Group {}",
+    "app/Models/Group.php": "class Group extends \\Illuminate\\Database\\Eloquent\\Model implements \\App\\Contracts\\Group { public function parent() { return $this->belongsTo(GroupProxy::modelClass()); } }",
+    "database/migrations/2024_02_01_000000_g.php": "return new class extends \\Illuminate\\Database\\Migrations\\Migration { public function up() { \\Illuminate\\Support\\Facades\\Schema::create('groups', function ($t) { $t->id(); $t->string('name'); $t->foreignId('parent_id'); }); } };",
+  };
+  assert.equal(show(api("return \\App\\Models\\GroupProxy::where('name', 1)->count();", files)), "groups r:name");
+  assert.equal(show(api("return \\App\\Models\\Group::find(1)->parent->name;", files)), "groups r:id,name,parent_id");
+  assert.equal(show(api("return app('App\\\\Contracts\\\\Group')->where('name', 1)->count();", files)), "groups r:name");
+});
+
+test("migrations in several folders run in the order of their names", () => {
+  const up = (code: string) => `return new class extends \\Illuminate\\Database\\Migrations\\Migration { public function up() { ${code} } };`, S = "\\Illuminate\\Support\\Facades\\Schema";
+  const { tables, problems } = project({ "routes/api.php": "Route::get('/x', fn () => 1);",
+    "app/A/Migrations/2024_03_02_000000_more.php": up(`${S}::table('plans', function ($t) { $t->renameColumn('label', 'title'); });`),
+    "app/B/Migrations/2024_03_01_000000_plans.php": up(`${S}::create('plans', function ($t) { $t->id(); $t->string('label'); });`) });
+  assert.deepEqual(problems, []);
+  assert.deepEqual(tables.find((t) => t.name === "plans")?.columns.map((c) => c.name).sort(), ["id", "title"]);
+});
+
+test("a file of routes that names the one next to it without a folder", () => {
+  const { apis, problems } = project({ "routes/api.php": "Route::prefix('v1')->group(__DIR__ . '/v1/all.php');", "routes/v1/all.php": "require 'posts.php';", "routes/v1/posts.php": "Route::get('/posts', fn () => Post::count());" });
+  assert.deepEqual(problems, []);
+  assert.deepEqual(apis.map((a) => a.id), ["GET /api/v1/posts"]);
+});
+
+test("SQL about rights and settings has no tables of the project", () => {
+  for (const sql of ["GRANT SELECT, CREATE, DROP, LOCK TABLES ON shop.* TO 'a'@'%'", "REVOKE ALL ON shop.* FROM 'a'", "FLUSH PRIVILEGES", "DROP USER 'a'", "SHOW VARIABLES LIKE 'x'", "CREATE DATABASE shop"]) assert.equal(show(api(`DB::statement("${sql}"); return 1;`)), "", sql);
+  assert.equal(show(api('return DB::select("SELECT 1 AS one FROM dual");')).includes("dual"), false);
+});
