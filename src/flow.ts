@@ -566,6 +566,7 @@ export class Tracer {
   private handed(value: Value, to: string, scope: Scope, node: Node): void {
     if (/^(set|scoped|singleton|bind|instance|setCollection|setRelation|setAttribute)\(\)$/.test(to)) return; // only kept there. What it does is followed where it is asked for
     if (value === scope.self) return;
+    if (value.is === "query" && value.table && !value.done && !/^(DB|Rule|Log|Cache)::/.test(to)) { this.unsure(`A query on ${value.table} is handed to ${to}, which may run it`, scope, node); return; }
     if (value.is === "either") value.options.forEach((o) => this.handed(o, to, scope, node));
     if (value.is === "array") [...(value.list ?? []), ...value.items.values()].forEach((v) => this.handed(v, to, scope, node));
     if (value.is !== "object" && value.is !== "class") return;
@@ -1457,6 +1458,19 @@ export class Tracer {
   private pivots = new Map<string, Model>();
   private middles = new WeakMap<Loaded, Value & { is: "model" }>();
 
+  /** The class of the project that a model puts its rows in. */
+  private listOf(model: Model): string | null {
+    const known = this.listed.get(model);
+    if (known !== undefined) return known;
+    const method = this.project.method(model.klass.name, "newCollection"), made = method && [...walk(method.node.body)].find((n) => n.kind === "new" && n.what.kind === "name");
+    const named = this.project.ancestry(model.klass.name).flatMap((k) => (k.node.attrGroups ?? []).flatMap((g: Node) => g.attrs).filter((a: Node) => short(text(a)) === "CollectedBy").map((a: Node) => ({ k, a })))[0], set = this.project.property(model.klass.name, "collectionClass");
+    const found = made ? this.project.resolve(method.owner.file, made.what) : named ? this.project.literal(named.k.file, named.a.args[0]?.value ?? named.a.args[0]) : set ? this.project.literal(model.klass.file, set) : null;
+    const result = found && this.project.classes.has(found) ? found : null;
+    this.listed.set(model, result);
+    return result;
+  }
+  private listed = new Map<Model, string | null>();
+
   /** What "user.name" or "comments.*.body" leads to. */
   private path(from: Value, path: string, scope: Scope, node: Node): Value {
     let held = from;
@@ -1517,7 +1531,7 @@ export class Tracer {
     const reads = [...more, ...this.conditions(model, relation, target)];
     if (relation.kind === "belongsTo") {
       this.use(model.table, "read", relation.keys);
-      this.data("read", target.table, message, [target.key, ...reads], [], scope, node);
+      this.data("read", target.table, message, [relation.other ?? target.key, ...reads], [], scope, node);
     } else if (relation.through) {
       this.data("read", relation.through.table, `${message}: through this table`, relation.through.keys, [], scope, node);
       this.data("read", target.table, message, [...relation.keys, ...reads], [], scope, node);
@@ -1525,7 +1539,10 @@ export class Tracer {
       const beside = this.beside(relation.pivot, target.table, reads);
       this.data("read", relation.pivot, `${message}: which ones belong together`, [...relation.keys, ...beside], [], scope, node);
       this.data("read", target.table, message, [target.key, ...reads.filter((c) => !beside.includes(c))], [], scope, node);
-    } else this.data("read", target.table, message, [...relation.keys, ...reads], [], scope, node);
+    } else {
+      if (relation.other) this.use(model.table, "read", [relation.other]);
+      this.data("read", target.table, message, [...relation.keys, ...reads], [], scope, node);
+    }
     for (const [table, columns] of this.brings(target)) this.data("read", table, `A scope of ${target.klass.short} joins it`, [...columns], [], scope, node);
   }
 
@@ -1631,6 +1648,7 @@ export class Tracer {
     if (name === "config" || name === "env") { given.forEach((a) => this.eval(a, scope)); return OTHER; }
     if (name === "request" && !given.length) return { is: "request", klass: null, rules: null };
     if (name === "tap") { const value = this.eval(given[0], scope); if (given[1]) this.closure(given[1], scope, [value]); return value; }
+    if ((name === "with" || name === "optional") && given.length === 2 && this.callable(given[1], scope)) return this.closure(given[1], scope, [this.eval(given[0], scope)]);
     if (["with", "optional", "value", "iterator_to_array", "array_values", "array_filter", "array_unique", "array_reverse"].includes(name) && given.length === 1) { const f = this.callable(given[0], scope); return f ? this.invoke(f, [], scope, node) : this.eval(given[0], scope); }
     if (name === "data_get" && given[1]) {
       const from = this.eval(given[0], scope), [path] = texts(this.eval(given[1], scope));
@@ -1757,6 +1775,17 @@ export class Tracer {
     if (last === "Arr" && (name === "only" || name === "except") && given.length === 2) {
       const from = this.eval(given[0], scope), names = this.words(given[1], scope);
       if (from.is === "array" && names.length) return name === "only" ? { is: "array", keys: names, items: new Map([...from.items].filter(([k]) => names.includes(k))) } : { ...from, keys: from.keys?.filter((k) => !names.includes(k)) ?? null, items: new Map([...from.items].filter(([k]) => !names.includes(k))) };
+    }
+    if (last === "QueryBuilder" && name === "for" && given[0]) { // of Spatie
+      const held = this.eval(given[0], scope);
+      if (held.is === "query") return held;
+      const [of] = this.classesOf(held).map((k) => this.models.get(k)).filter((m) => m !== undefined);
+      if (of) return this.begin(of);
+    }
+    if (/^data_?tables?$/i.test(last) && given[0]) { // of Yajra: it runs the query, and the functions get each row
+      const held = this.eval(given[0], scope);
+      if (held.is === "query") { this.finishQuery(held, "Read a page of rows", node, scope); return held.model ? { is: "models", model: held.model, loaded: new Map(), only: null } : { is: "row", table: held.table ?? "", many: true, only: null }; }
+      if (held.is === "models") return held;
     }
     if (last === "Storage" && /^(disk|drive|cloud|build|fake)$/.test(name)) { given.forEach((a) => this.eval(a, scope)); return { is: "object", klass: "Illuminate\\Filesystem\\FilesystemAdapter", props: new Map() }; }
     if (last === "Mail" && /^(to|cc|bcc|mailer|locale)$/.test(name)) { given.forEach((a) => this.eval(a, scope)); return { is: "class", klass }; }
@@ -2056,6 +2085,18 @@ export class Tracer {
         const by = NUMBER.has(name) || /^(where\w*|firstWhere|sortBy|sortByDesc|groupBy|keyBy|unique|countBy)$/.test(name) || (name === "contains" && given.length > 1) ? isString(given[0]) || !NUMBER.has(name) ? given.slice(0, name === "pluck" ? 2 : 1).flatMap((a) => (this.callable(a, scope) ? [] : this.words(a, scope))) : [] : [];
         for (const one of by) if (/^[\w.*]+$/.test(one)) this.path(item, one, scope, node);
       }
+      if (name === "loadMorph" && owner.is === "models") {
+        const [relation] = this.words(given[0], scope), found = owner.model.relations.get(relation ?? ""), kinds = given[1]?.kind === "array" ? given[1].items : [];
+        for (const k of found?.keys ?? []) this.use(owner.model.table, "read", [k]);
+        for (const one of kinds) {
+          const target = this.classesOf(this.eval(one?.key ?? one?.value, scope)).map((c) => this.models.get(c)).find(Boolean);
+          if (target) { this.data("read", target.table, `Load ${relation}`, [target.key], [], scope, node); if (one.key) this.eager(target, this.names(one.value), new Map(), scope, node, this.shapes([one.value], scope)); }
+        }
+        if (!kinds.length) this.unsure(`The relation ${relation ?? ""} can lead to several tables`, scope, node);
+        return owner;
+      }
+      const lists = owner.is === "models" ? this.listOf(owner.model) : null, own = lists ? this.project.method(lists, name) : null; // a collection of the project
+      if (own) return this.inline(own, owner, node.arguments, scope, node);
       if (name === "mapInto") { const made = this.classesOf(this.eval(given[0], scope)).map((k) => (this.project.is(k, "JsonResource") ? this.resource(k, item, scope, node) : this.project.classes.has(k) ? this.make(k, [item]) : OTHER)); if (made.length) return { is: "array", keys: null, items: new Map(), each: either(made) }; }
       if (name === "load" && owner.is === "models") { this.eager(owner.model, given.flatMap((a) => this.names(a)), owner.loaded, scope, node, this.shapes(given, scope)); return owner; }
       let mapped: Value = OTHER;
@@ -2121,7 +2162,7 @@ export class Tracer {
       if (!target) { if (relation.kind === "morphTo") { this.use(model.table, "read", relation.keys); if (/^(associate|dissociate)$/.test(name)) for (const k of relation.keys) owner.pending.add(k); } this.unsure(`The relation ${name}() can lead to several tables`, scope, node); return OTHER; }
       const query = this.begin(target);
       for (const c of this.conditions(model, relation, target)) query.reads.add(c);
-      for (const k of relation.kind === "belongsTo" ? [target.key] : relation.pivot ? [target.key] : relation.keys) query.reads.add(k);
+      for (const k of relation.kind === "belongsTo" ? [relation.other ?? target.key] : relation.pivot ? [target.key] : relation.keys) query.reads.add(k);
       if (relation.pivot) query.extra.set(relation.pivot, new Set(relation.keys));
       if (relation.through) query.extra.set(relation.through.table, new Set(relation.through.keys));
       return Object.assign(query, { relation, pivotOf: model, of: owner });

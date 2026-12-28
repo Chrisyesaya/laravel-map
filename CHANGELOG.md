@@ -30,6 +30,9 @@ Found in hi.events, Lychee, Coolify and Laravel.io:
   left out the permissions of the user in 192 APIs.
 - Columns that a list of rows is filtered, sorted or grouped by, and those behind `pluck('comments.*.body')`,
   `data_get()` and `mapInto()`.
+- Relations by another column than the key, as in `belongsTo(User::class, 'email', 'email')`: `id` was shown instead.
+- Collections of the project (`newCollection()` and `CollectedBy`), `loadMorph()`, and queries for DataTables and the
+  QueryBuilder of Spatie. A query that is handed to other code outside the project now says *Not certain*.
 - Names of tables are now made from models by the rules of Laravel itself. `Configs`, `SongAnalysis` and `Media` led to
   tables that do not exist, such as `configses`, in all 439 APIs of Lychee.
 - `a IS DISTINCT FROM b` in SQL: the column after it was shown as a table.

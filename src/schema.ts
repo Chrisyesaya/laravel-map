@@ -12,7 +12,7 @@ export interface Table { name: string; columns: Map<string, Column>; file: strin
   inferred?: boolean;
   /** The connection when it is not the usual one, and the database or schema when the code names it. */
   connection: string; path: string }
-export interface Relation { name: string; kind: string; model: string; pivot: string | null; keys: string[]; many: boolean;
+export interface Relation { name: string; kind: string; model: string; pivot: string | null; keys: string[]; many: boolean; /** The column on the other side, when it is not the key of the table. */ other?: string;
   /** hasManyThrough: the table between the two, with its keys. */
   through?: { table: string; keys: string[] } }
 export interface Model { klass: Klass; hidden: string[]; table: string; key: string; fillable: string[]; guarded: string[] | null; softDeletes: boolean; relations: Map<string, Relation>; observers: string[]; connection: string;
@@ -330,7 +330,7 @@ function relation(project: Project, klass: Klass, name: string, method: Node, mo
     }
     if (first.name === "morphTo") { const morph = written[0] || snake(name); return { ...base, keys: [written[1] || `${morph}_type`, written[2] || `${morph}_id`] }; }
     if (first.name.startsWith("morph")) return { ...base, keys: [written[2] || `${written[1]}_type`, written[3] || `${written[1]}_id`] };
-    return { ...base, keys: [written[1] || (first.name === "belongsTo" ? `${snake(name)}_id` : mine)] };
+    return { ...base, ...(written[2] ? { other: written[2] } : {}), keys: [written[1] || (first.name === "belongsTo" ? `${snake(name)}_id` : mine)] };
   }
   return null;
 }
@@ -339,7 +339,7 @@ function relation(project: Project, klass: Klass, name: string, method: Node, mo
 const ORDER: Record<string, string[]> = { belongsToMany: ["related", "table", "foreignPivotKey", "relatedPivotKey"], morphToMany: ["related", "name", "table", "foreignPivotKey", "relatedPivotKey"], morphedByMany: ["related", "name", "table", "foreignPivotKey", "relatedPivotKey"],
   hasManyThrough: ["related", "through", "firstKey", "secondKey", "localKey", "secondLocalKey"], hasOneThrough: ["related", "through", "firstKey", "secondKey", "localKey", "secondLocalKey"], morphTo: ["name", "type", "id"], morphOne: ["related", "name", "type", "id"], morphMany: ["related", "name", "type", "id"] };
 function ordered(call: Node, name: string): Node[] {
-  const result: Node[] = [], order = ORDER[name] ?? ["related", "foreignKey"];
+  const result: Node[] = [], order = ORDER[name] ?? ["related", "foreignKey", name === "belongsTo" ? "ownerKey" : "localKey"];
   call.arguments.forEach((a: Node, i: number) => { if (a.kind !== "namedargument") result[i] = a; else if (order.includes(a.name)) result[order.indexOf(a.name)] = a.value; });
   return Array.from(result);
 }

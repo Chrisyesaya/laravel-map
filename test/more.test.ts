@@ -138,6 +138,14 @@ const cases: [name: string, body: string, expected: string, files?: Record<strin
   ["the database as app('db')", "return app('db')->table('posts')->count() + resolve('db')->table('tags')->count();", "posts | tags"],
   ["the connection of a model", "return (new Post)->getConnection()->table('tags')->count();", "tags"],
   ["columns that a list is filtered and sorted by", "return Post::all()->where('status', 1)->sortBy('views')->pluck('title');", "posts r:status,title,views"],
+  ["a relation by another column than the key", "return Post::first()->w->name;", "posts r:views | users r:email,name", { "app/Models/Post.php": "use Illuminate\\Database\\Eloquent\\Model; class Post extends Model { public function w() { return $this->belongsTo(User::class, 'views', 'email'); } }" }],
+  ["loadMorph()", "Image::all()->loadMorph('imageable', [Post::class => ['comments']]); return 1;", "comments r:post_id | images r:imageable_id,imageable_type | posts r:id"],
+  ["a query for DataTables", "return DataTables::of(Post::query())->addColumn('u', fn ($p) => $p->user->name)->make(true);", "posts r:user_id | users r:id,name"],
+  ["QueryBuilder of Spatie", "return QueryBuilder::for(Post::class)->allowedFilters(['title'])->get();", "posts | ?"],
+  ["with() and a function", "return with(Post::first(), fn ($p) => $p->title);", "posts r:title"],
+  ["a method of a collection of the project", "return Post::all()->tops();", "posts r:views", { "app/Models/Post.php": "use Illuminate\\Database\\Eloquent\\Model; class Post extends Model { public function newCollection(array $m = []) { return new Pc($m); } }", "app/Models/Pc.php": "class Pc extends \\Illuminate\\Database\\Eloquent\\Collection { public function tops() { return $this->filter(fn ($p) => $p->views > 1); } }" }],
+  ["the same with CollectedBy", "return Post::all()->tops();", "posts r:views", { "app/Models/Post.php": "use Illuminate\\Database\\Eloquent\\Model; #[\\Illuminate\\Database\\Eloquent\\Attributes\\CollectedBy(Pc::class)] class Post extends Model { }", "app/Models/Pc.php": "class Pc extends \\Illuminate\\Database\\Eloquent\\Collection { public function tops() { return $this->filter(fn ($p) => $p->views > 1); } }" }],
+  ["a query that is handed to code outside the project", "return Vendor\\Box::of(Post::where('title', 1));", "?"],
 ];
 for (const [name, body, expected, files, members] of cases) test(name, () => assert.equal(show(api(body, files, members)), expected));
 
