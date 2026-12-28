@@ -210,6 +210,7 @@ test("a doubt in middleware is told once, apart from the APIs behind it", () => 
   const { apis, guards } = project({ "routes/api.php": "Route::middleware(\\App\\Http\\Middleware\\Check::class)->group(function () { Route::get('/a', fn () => Post::count()); Route::get('/b', fn () => app('x')->firstOrFail()); });",
     "app/Http/Middleware/Check.php": "class Check { public function handle($request, $next) { app('y')->firstOrFail(); return $next($request); } }" });
   assert.deepEqual(apis.map((a) => [a.unsure, a.unsureBefore]), [[0, 1], [1, 1]]);
+  for (const one of apis) assert.ok(one.before > 0 && one.before < one.steps.length); // the page folds these
   assert.deepEqual(guards.map((g) => [g.file, g.apis]), [["app/Http/Middleware/Check.php", 2]]);
 });
 

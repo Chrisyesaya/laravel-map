@@ -49,15 +49,21 @@ aside input[type="search"] { margin: 0 14px; font: inherit; color: inherit; back
 .method.get { background: var(--read-soft); color: var(--read); }
 .method.delete { background: var(--bad-soft); color: var(--bad); }
 
-main { overflow: auto; padding: 18px 20px 48px; display: grid; gap: 16px; align-content: start; min-width: 0; }
+main { overflow: auto; padding: 18px 20px 48px; display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+main > * { flex: none; }
 main:focus { outline: none; }
 header { display: grid; gap: 4px; }
-.warn { background: var(--warn-soft); color: var(--warn); border-radius: 6px; padding: 6px 10px; }
+.warn { position: sticky; top: -18px; z-index: 2; display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; background: var(--warn-soft); color: var(--warn); border-radius: 6px; padding: 6px 10px; }
+.warn button { border: 1px solid currentColor; border-radius: 6px; background: none; padding: 0 9px; }
+.here > .box { outline: 2px solid var(--tone); outline-offset: 2px; }
+main > .inside { margin: 0; }
+/* deep down, the steps move less to the right, so that their text keeps its room */
+:is(.inside .inside .inside .inside) .inside { margin-left: -16px; }
 .table { font: 600 12px/18px var(--mono); border: 0; border-radius: 4px; padding: 0 6px; background: var(--accent-soft); color: var(--accent); }
 .table:hover { text-decoration: underline; }
 
 /* the flow: a line runs through the steps, boxes hang on it */
-.flow { position: relative; display: grid; gap: 8px; }
+.flow { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
 .step { position: relative; padding-left: 22px; --tone: var(--line-strong); --soft: var(--surface); }
 .step::before { content: ""; position: absolute; left: 5px; top: 0; bottom: -8px; width: 2px; background: var(--line); }
 .step:first-child::before { top: 14px; }
@@ -70,6 +76,7 @@ header { display: grid; gap: 4px; }
 .kind { font-weight: 650; font-size: 12px; color: var(--tone); flex: none; }
 .step:not([class*="is-"]) .kind { color: var(--muted); }
 .text { flex: 1 1 150px; min-width: min-content; max-width: 100%; overflow-wrap: break-word; }
+.text.code { min-width: 0; overflow-wrap: anywhere; }
 .place { font: 11.5px var(--mono); color: var(--muted); text-decoration: none; overflow-wrap: anywhere; }
 .line .place { margin-left: auto; }
 .place:hover { color: var(--accent); text-decoration: underline; }
@@ -142,6 +149,8 @@ main section { display: grid; gap: 6px; }
 @media (max-width: 700px) {
   html, body { height: auto; } body { display: block; }
   .list { max-height: 34vh; } .stage { height: 60vh; flex: none; }
+  main { overflow: visible; } .warn { top: 0; } .text { min-width: 0; overflow-wrap: anywhere; }
+  .inside .inside { margin-left: -14px; }
 }
 
 /* inside VS Code: its colours and fonts, without the list, one above the other when the space is narrow */
@@ -154,7 +163,7 @@ body.editor.vscode-dark, body.editor.vscode-high-contrast:not(.vscode-high-contr
 body.editor.vscode-high-contrast .box { border: 1px solid var(--vscode-contrastBorder); }
 button.place { border: 0; background: none; padding: 0; }
 button.place:hover { text-decoration: underline; color: var(--accent); }
-.back { justify-self: start; border: 0; background: none; padding: 0; color: var(--accent); }
+.back { align-self: flex-start; border: 0; background: none; padding: 0; color: var(--accent); }
 @media (max-width: 960px) { body.editor { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 3fr) minmax(0, 2fr); } body.editor .diagram { border-left: 0; border-top: 1px solid var(--line); } }
 html:has(> .editor) { height: 100%; }
 body.editor { display: grid; height: 100%; }
