@@ -122,11 +122,13 @@ Found in Krayin, Pterodactyl and OpnForm:
   `@foreach ($post->comments as $comment)`, was left out without a word, and so was everything that a view model does when the
   page asks for it. Pages are now followed with their layouts, `@include`, components, `@can`, view composers and
   `View::share()`, also those of mails, and Livewire components as far as they run when they are shown. A page or component
-  that cannot be read says *Not certain*. PAGES
+  that cannot be read says *Not certain*. Together with the next two
+  points this adds tables or columns to 524 of 1179 APIs in Monica, 303 of 763 in Snipe-IT and 124 of 347 in BookStack.
 - Arguments by name in another order than the parameters, as in `new Report(user: $user, post: $post)`, a static method, a
   function or a job: the values were taken for the wrong parameters.
 - Columns that are only named: `isDirty('status')`, `wasChanged()`, `getRawOriginal()`, `getAttributes()['title']`, `trashed()`, and
   `partition()`, `every()`, `sole()`, `duplicates()`, `median()` and `doesntContain()` of a list.
+- `$row = legacy(); $row['title'] = 1;` had other columns before. That they are not known is now said when `$row` is written.
 - What middleware changes in a table that the API uses itself was only in the steps. It is now also in `--json`, as `before`, and
   the page of a table counts it.
 - Groups of a list of objects, as in `$tickets->groupBy('order')->map(...)`, are followed into the methods of these objects.
@@ -204,8 +206,8 @@ Found in Koel, Monica, BookStack, Crater and Firefly III:
 
 ### Changed
 
-- Very large projects are read in less time: Invoice Ninja, the largest that was tried, in 205 seconds instead of 334 on the
-  same machine, while more of it is followed.
+- The same map of a very large project takes less time: in one comparison Invoice Ninja went from 334 to 205 seconds. Since then
+  much more is followed, so that it now takes about 5 minutes. An earlier version had not finished after 14 minutes.
 - An API opens with its own steps. Middleware and the constructor of the controller, which are the same for nearly every
   API, wait behind one line. *Next* leads from one place that is not certain to the next, and opens the steps around it.
 - Steps that lie deep inside others keep to the width of the page.
