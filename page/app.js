@@ -163,6 +163,8 @@ function apiView(api) {
 function tableView(name) {
   const table = byName.get(name), uses = DATA.apis.map((api) => ({ api, use: api.tables.find((t) => t.name === name) })).filter((u) => u.use && !u.use.middleware);
   const checks = DATA.apis.filter((a) => a.tables.some((t) => t.name === name && t.middleware)).length;
+  /** APIs whose middleware changes the table, or the column that was picked, whatever they do themselves. */
+  const around = DATA.apis.filter((a) => a.tables.some((t) => { const changed = t.name === name && (t.middleware ? t.write : t.before?.write); return changed && (state.column ? changed.includes(state.column) : changed.length > 0); })).length;
   const hit = (use, kind) => (state.column ? use[kind].includes(state.column) : use[kind].length > 0);
   const row = ({ api, use }, kind) => h("li", null, h("button", { class: "api", type: "button", onclick: () => openApi(api) }, method(api.method), h("span", { class: "code" }, breaking(api.uri))),
     kind !== "delete" && !state.column && h("span", { class: "muted" }, use[kind].join(", ")));
@@ -171,6 +173,7 @@ function tableView(name) {
   return [
     h("header", null, h("h1", { class: "code" }, name), h("p", { class: "muted" }, table?.model ? `Model ${table.model}` : "No model", " · ", table?.place && `${table.place} · `, many(uses.length, "API")),
       checks > 0 && h("p", { class: "muted" }, `Middleware also uses it before ${many(checks, "other API")}.`),
+      around > 0 && h("p", { class: "muted" }, `Middleware changes ${state.column ?? "it"} before ${many(around, "API")}.`),
       table?.inferred && h("p", { class: "muted" }, "No migration makes this table, so only the columns that the code names are listed.")),
     h("div", { class: "chips", role: "group", "aria-label": "Column" }, h("button", { type: "button", "aria-pressed": String(!state.column), onclick: () => { state.column = null; draw(); } }, "All columns"),
       table?.columns.map((c) => h("button", { type: "button", class: "code", "aria-pressed": String(state.column === c.name), onclick: () => { state.column = c.name; draw(); } }, c.name))),

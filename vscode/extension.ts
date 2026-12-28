@@ -207,7 +207,7 @@ export class LaravelMap implements vscode.CodeLensProvider, vscode.Disposable {
 
   /** A file was saved here, or changed by another program, such as a switch to another branch. */
   touched(path: string): void {
-    if (!this.root || !path.endsWith(".php") || path.endsWith(".blade.php") || this.outside(path) || /[\\/](vendor|storage|node_modules)[\\/]/.test(path.slice(this.root.length)) || !vscode.workspace.getConfiguration("laravelMap").get("readOnSave")) return;
+    if (!this.root || !path.endsWith(".php") || this.outside(path) || /[\\/](vendor|storage|node_modules)[\\/]/.test(path.slice(this.root.length)) || !vscode.workspace.getConfiguration("laravelMap").get("readOnSave")) return;
     clearTimeout(this.timer);
     this.timer = setTimeout(() => this.follow(), 400);
   }

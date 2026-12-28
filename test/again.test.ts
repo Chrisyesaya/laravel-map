@@ -18,10 +18,10 @@ test("the digest changes with every file that the map is made from, and with no 
     let last = digest();
     assert.ok(last);
     assert.equal(digest(), last);
-    for (const path of ["tests/Feature/A.php", "resources/views/a.blade.php", "storage/framework/a.php", "vendor/a/b.php", "config/app.php"]) { write(path, "<?php return 1;"); assert.equal(digest(), last, path); }
+    for (const path of ["tests/Feature/A.php", "storage/framework/a.php", "vendor/a/b.php", "config/app.php"]) { write(path, "<?php return 1;"); assert.equal(digest(), last, path); }
     const files: [string, string][] = [
       ["app/Models/New.php", "<?php namespace App\\Models; class New1 {}"], ["app/Models/New.php", "<?php namespace App\\Models; class New2 {}"], ["app/Broken.php", "<?php class {"],
-      ["domain/A.php", "<?php namespace Shop; class A {}"], ["routes/more.php", "<?php"], ["database/migrations/2030_01_01_000000_a.php", "<?php"],
+      ["resources/views/a.blade.php", "{{ $a }}"], ["domain/A.php", "<?php namespace Shop; class A {}"], ["routes/more.php", "<?php"], ["database/migrations/2030_01_01_000000_a.php", "<?php"],
       ["database/schema/mysql-schema.sql", "CREATE TABLE a (id int);"], ["config/auth.php", "<?php return [];"], ["config/database.php", "<?php return ['default' => 'pgsql'];"],
       [".env.example", "DB_CONNECTION=mysql"], ["composer.json", '{ "autoload": { "psr-4": { "App\\\\": "app/" } } }'],
     ];

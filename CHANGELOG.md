@@ -118,6 +118,15 @@ Found in Krayin, Pterodactyl and OpnForm:
   word.
 - Types in comments, `/** @var Post $post */` and `@param Collection<int, Post> $posts`, are used where the code itself does
   not tell. Where the code tells something else, the code counts.
+- **Pages.** Blade templates were not looked into, so a relation that loads while a page is written, as in
+  `@foreach ($post->comments as $comment)`, was left out without a word, and so was everything that a view model does when the
+  page asks for it. Pages are now followed with their layouts, `@include`, components, `@can`, view composers and
+  `View::share()`, also those of mails, and Livewire components as far as they run when they are shown. A page or component
+  that cannot be read says *Not certain*. PAGES
+- Arguments by name in another order than the parameters, as in `new Report(user: $user, post: $post)`, a static method, a
+  function or a job: the values were taken for the wrong parameters.
+- What middleware changes in a table that the API uses itself was only in the steps. It is now also in `--json`, as `before`, and
+  the page of a table counts it.
 - Groups of a list of objects, as in `$tickets->groupBy('order')->map(...)`, are followed into the methods of these objects.
 - Observers and functions at a change of a row that were registered in any way but the plainest: `$observers` of a service
   provider, a loop over models, `Post::created(...)` outside the model, `static::created([static::class, 'log'])`,
