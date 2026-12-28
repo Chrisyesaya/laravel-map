@@ -26,6 +26,10 @@ Found in hi.events, Lychee, Coolify and Laravel.io:
   `Arr::only()` and `array_fill_keys()`.
 - `$post->views++`, a column of `$post->user` that is saved later, what `broadcastWith()` of an event asks for, and the
   middleware of a job.
+- Tables that are asked through the connection of a model, as in `$this->getConnection()->table('roles')`. In BookStack this
+  left out the permissions of the user in 192 APIs.
+- Columns that a list of rows is filtered, sorted or grouped by, and those behind `pluck('comments.*.body')`,
+  `data_get()` and `mapInto()`.
 - Names of tables are now made from models by the rules of Laravel itself. `Configs`, `SongAnalysis` and `Media` led to
   tables that do not exist, such as `configses`, in all 439 APIs of Lychee.
 - `a IS DISTINCT FROM b` in SQL: the column after it was shown as a table.
