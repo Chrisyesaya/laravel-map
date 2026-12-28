@@ -93,3 +93,8 @@ for (const [body, columns] of NAMES) test(`a column that is only named: ${body}`
 for (const call of ["partition('user_id')", "every('user_id')", "some('user_id', 1)", "sole('user_id', 1)", "duplicates('user_id')", "median('user_id')", "doesntContain('user_id', 1)"]) {
   test(`a column that a list of rows is asked by: ${call}`, () => assert.equal(show(api(`$x = Comment::all()->${call}; return 1;`)), "comments r:user_id"));
 }
+
+test("a copy of the columns of a row that is changed and written again", () => {
+  const one = api("$row = Post::first()->getAttributes(); $row['title'] = 1; DB::table('posts')->insert($row); return 1;");
+  assert.deepEqual([one.tables[0].write.includes("title"), one.unsure > 0], [true, true]);
+});

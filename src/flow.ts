@@ -1598,6 +1598,8 @@ export class Tracer {
         });
       }
       case "offsetlookup": {
+        const from = node.what.kind === "call" && !node.what.arguments.length && /^get(Attributes|Original|RawOriginal|Changes|Dirty|Previous)$/.test(text(node.what.what.offset)) ? node.what.what.what : null;
+        if (from?.kind === "variable" && isString(node.offset)) { const row = this.eval(from, scope); if (row.is === "model") return this.property(row, node.offset.value, scope, node); } // $post->getChanges()["title"]
         const list = this.eval(node.what, scope);
         const at = node.offset ? this.eval(node.offset, scope) : OTHER, keys = texts(at);
         return this.each(list, (one) => {
@@ -1875,7 +1877,11 @@ export class Tracer {
       for (const key of this.several(left.what.offset, scope)) this.into({ ...left, what: { ...left.what, offset: { kind: "string", value: key, loc: left.loc } } }, value, scope);
     } else if (left.kind === "offsetlookup") { // $lines[] = [...], $data['x'] = ... or $this->data['x']['y'] = ...
       const list = this.eval(left.what, scope), keys = left.offset ? texts(this.eval(left.offset, scope)) : [];
-      if (list.is === "other") { this.into(left.what, { is: "array", keys: keys.length ? keys : null, items: new Map(keys.map((k) => [k, value])), each: keys.length ? undefined : value, open: Boolean(left.offset) && !keys.length }, scope); return; }
+      if (list.is === "other") {
+        const more = left.what.kind === "variable" && scope.vars.has(left.what.name) && !list.nothing; // $row = legacy(); $row["title"] = 1: it had something in it before
+        this.into(left.what, { is: "array", keys: keys.length ? keys : null, items: new Map(keys.map((k) => [k, value])), each: keys.length ? undefined : value, open: more || (Boolean(left.offset) && !keys.length) }, scope);
+        return;
+      }
       if (list.is === "model") { for (const k of keys) list.pending.add(k); return; }
       if (list.is !== "array") return;
       if (left.what.kind === "offsetlookup" && left.what.offset && !texts(this.eval(left.what.offset, scope)).length) { // $rows[$row->day][] = $row: any of the lists in it
@@ -3058,9 +3064,7 @@ export class Tracer {
         for (const column of given.flatMap((a) => this.words(a, scope))) if (this.tables.get(model.table)?.columns.has(column)) this.use(model.table, "read", [column]);
         return OTHER;
       }
-      case "getAttributes": case "getRawOriginal": case "getChanges": case "getDirty": case "getPrevious": if (!given.length) return owner; // [...]["title"] is read from it
-      // falls through
-      case "getAttribute": case "getAttributeValue": case "getOriginal": case "offsetGet": case "only": { if (!given.length) return owner; const refs = given.flatMap((a) => this.words(a, scope)).map((k) => this.property(owner, k, scope, node)); return merged(refs); }
+      case "getAttribute": case "getAttributeValue": case "getOriginal": case "getRawOriginal": case "offsetGet": case "only": { const refs = given.flatMap((a) => this.words(a, scope)).map((k) => this.property(owner, k, scope, node)); return merged(refs); }
       case "newInstance": { const first = given[0] && this.eval(given[0], scope); return { ...one(model), pending: new Set(first?.is === "array" ? first.keys ?? [] : []), bound: "new" }; }
       case "replicate": return { ...owner, bound: "new", pending: new Set([...(this.tables.get(model.table)?.columns.keys() ?? [])].filter((c) => c !== model.key)) };
       default:
