@@ -29,7 +29,73 @@ export interface Usage { read: Set<string>; write: Set<string>; sent: Set<string
 export interface Flow { steps: Step[]; /** It makes more calls than are followed. */ cut: boolean; /** How many of the first steps run before the method: middleware, and the constructor of the controller. */ guards: number; tables: Map<string, Usage>; /** Tables that only the middleware uses. */ middleware: Map<string, Usage> }
 
 /** Relations that are already loaded, with the columns when only some were asked for. */
-type Loaded = Map<string, { only: string[] | null; loaded: Loaded }>;
+interface Entry { only: string[] | null; loaded: Loaded }
+/** The relations that are loaded on a row, each with what is loaded on it in turn. In a large project this becomes a large tree, that is compared for every call. */
+class Loaded {
+  private inner: Map<string, Entry> | null = null; // most have nothing in them
+  private parent: Loaded | null = null;
+  private written: string | null = null;
+  private names: Map<string, Ref[]> | null = null;
+  private behind: (Value & { is: "model" }) | null = null;
+  /** The table in between through which the row was found, for $tag->pivot. */
+  readonly between: Relation | null;
+  constructor(relation?: Relation | null) { this.between = relation?.pivot && /ToMany$|edByMany$/.test(relation.kind) ? relation : null; }
+
+  get size(): number { return this.inner?.size ?? 0; }
+  get(name: string): Entry | undefined { return this.inner?.get(name); }
+  [Symbol.iterator](): Iterator<[string, Entry]> { return (this.inner ?? NONE)[Symbol.iterator](); }
+  /** The relation, which is added when it was not loaded yet. */
+  add(name: string, only: string[] | null, relation?: Relation): Entry {
+    const known = this.get(name);
+    if (known) return known;
+    const entry = { only, loaded: new Loaded(relation) };
+    entry.loaded.parent = this;
+    (this.inner ??= new Map()).set(name, entry);
+    this.changed();
+    return entry;
+  }
+
+  /** The names that a query of a model gives to its results. */
+  get named(): Map<string, Ref[]> | null { return this.names; }
+  set named(names: Map<string, Ref[]> | null) { this.names = names; this.changed(); }
+
+  /** The one row behind this relation, the same each time, so that $post->user->name = ... is kept until save(). */
+  row(model: Model, only: string[] | null): Value & { is: "model" } { return (this.behind ??= { ...one(model, this, only), pending: new Pending(this) }); }
+
+  /** Called for everything that text() shows. When a text is not known, neither are those above it. */
+  changed(): void { for (let at: Loaded | null = this; at && at.written !== null; at = at.parent) at.written = null; }
+
+  /** The same text for trees that act the same. */
+  text(): string {
+    if (this.written !== null) return this.written;
+    let s = "";
+    if (this.inner) for (const [k, v] of this.inner) s += `${s && ","}${k}(${v.only}|${v.loaded.text()})`;
+    s += namedText(this.names ?? undefined) + (this.between?.pivot ?? "") + (this.behind?.pending.size ? `!${[...this.behind.pending]}` : "");
+    return (this.written = digest(s));
+  }
+
+  /** The same tree for another reader, who may change it. */
+  copy(): Loaded {
+    const next = new Loaded(this.between);
+    next.names = this.names;
+    if (this.behind) next.behind = { ...this.behind, pending: new Pending(next, this.behind.pending), loaded: next };
+    if (this.inner) {
+      next.inner = new Map();
+      for (const [k, v] of this.inner) { const loaded = v.loaded.copy(); loaded.parent = next; next.inner.set(k, { only: v.only, loaded }); }
+    }
+    next.written = this.written;
+    return next;
+  }
+}
+/** The columns that were set on the row behind a relation and are not saved yet. */
+class Pending extends Set<string> {
+  private readonly of?: Loaded;
+  constructor(of: Loaded, columns: Iterable<string> = []) { super(columns); this.of = of; }
+  override add(column: string): this { this.of?.changed(); return super.add(column); }
+  override delete(column: string): boolean { this.of?.changed(); return super.delete(column); }
+  override clear(): void { this.of?.changed(); super.clear(); }
+}
+const NONE = new Map<string, Entry>();
 
 type Query = { is: "query"; table: string | null; model: Model | null; reads: Set<string>; notes: string[]; extra: Map<string, Set<string>>; with: string[]; names?: Map<string, string>; /** What was written, until all joins are known. */ later?: { part: "column" | "select" | "raw" | "rawSelect"; text: string }[]; named?: Map<string, Ref[]>; /** Results of the queries inside this one, by the name they got. */ results?: Map<string, Map<string, Ref[]>>; only?: string[]; relation?: Relation; pivotOf?: Model;
   connection: string; /** The row whose relation this is. */ of?: Value & { is: "model" };
@@ -58,15 +124,8 @@ type Value =
 
 /** What a pipeline gives to each of its parts, to hand on what it got. */
 const NEXT: Value = { is: "class", klass: "" };
-/** The names that a query of a model gives to its results, kept with the relations that it loaded. */
-const NAMED = new WeakMap<Loaded, Map<string, Ref[]>>();
-/** The table in between through which a row was found, for $tag->pivot. */
-const BETWEEN = new WeakMap<Loaded, Relation>();
-/** The one row behind such a relation, the same each time, so that $post->user->name = ... is kept until save(). */
-const ROWS = new WeakMap<Loaded, Value & { is: "model" }>();
-const between = (relation: Relation | undefined, loaded: Loaded): Loaded => { if (relation?.pivot && /ToMany$|edByMany$/.test(relation.kind)) BETWEEN.set(loaded, relation); return loaded; };
 const OTHER: Value = { is: "other" }, NOTHING: Value = { is: "other", nothing: true }, UNKNOWN: Value = { is: "other", unknown: true };
-const one = (model: Model, loaded: Loaded = new Map(), only: string[] | null = null): Value & { is: "model" } => ({ is: "model", model, pending: new Set(), loaded, only });
+const one = (model: Model, loaded: Loaded = new Loaded(), only: string[] | null = null): Value & { is: "model" } => ({ is: "model", model, pending: new Set(), loaded, only });
 const fresh = (table: string | null, model: Model | null = null, connection = model?.connection ?? ""): Query => ({ is: "query", table, model, reads: new Set(), notes: [], extra: new Map(), with: [], connection, inner: new Set(), shaped: new Map() });
 const FILTERS = /^(or)?[wW]here(Not|Any|All|None|In|NotIn|Null|NotNull|Between|NotBetween|BetweenColumns|NotBetweenColumns|Column|Exists|NotExists|Date|Month|Day|Year|Time|JsonContains|JsonDoesntContain|JsonContainsKey|JsonDoesntContainKey|JsonLength|JsonOverlaps|Like|NotLike|FullText|IntegerInRaw|IntegerNotInRaw|KeyNot|Past|Future|Today|NowOrPast|NowOrFuture|BeforeToday|AfterToday)?$|^(or)?[hH]aving(Between|Null|NotNull)?$|^(orderBy|orderByDesc|groupBy|reorder|distinct|on|orOn)$/;
 /** Both sides of these are columns. */
@@ -751,7 +810,7 @@ export class Tracer {
     const type = found.node.type, held = type?.kind === "name" ? this.project.resolve(found.owner.file, type) : "";
     if (result.is === "query" && result.model && /(^Illuminate\\.*Collection|Paginator)$/.test(held)) { // the rows, whatever made them
       if (!result.done) this.finishQuery(result, "Read", found.node, scope);
-      return { is: "models", model: result.model, loaded: new Map(), only: null };
+      return { is: "models", model: result.model, loaded: new Loaded(), only: null };
     }
     return result.is === "other" ? this.typed(found.owner.file, type) ?? (result.unknown && type ? this.blank(found.owner.file, type) : result) : result;
   }
@@ -1406,19 +1465,16 @@ export class Tracer {
     if (relation) {
       const target = this.models.get(relation.model);
       if (!target) { if (relation.kind === "morphTo") this.use(model.table, "read", relation.keys); this.unsure(`The relation ${name} can lead to several tables`, scope, node); return OTHER; }
-      if (!owner.loaded.has(name)) { // the first use runs a query, later ones do not
+      if (!owner.loaded.get(name)) { // the first use runs a query, later ones do not
         this.relationRead(model, relation, target, `Load ${name}`, scope, node);
-        owner.loaded.set(name, { only: null, loaded: between(relation, new Map()) });
       }
-      const { loaded, only } = owner.loaded.get(name)!;
+      const { loaded, only } = owner.loaded.add(name, null, relation);
       if (relation.many) return { is: "models", model: target, loaded, only };
-      const row = ROWS.get(loaded) ?? one(target, loaded, only);
-      ROWS.set(loaded, row);
-      return row;
+      return loaded.row(target, only);
     }
-    const middle = BETWEEN.get(owner.loaded);
+    const middle = owner.loaded.between;
     if (name === "pivot" && middle) return this.middle(middle, owner);
-    const given = NAMED.get(owner.loaded)?.get(name);
+    const given = owner.loaded.named?.get(name);
     if (given) { if (this.sending) for (const { table, column } of given) this.use(table, "sent", [column]); return given.length ? { is: "field", refs: given } : OTHER; }
     const made = this.attribute(model, name);
     if (made?.get) {
@@ -1784,7 +1840,7 @@ export class Tracer {
     }
     if (/^data_?tables?$/i.test(last) && given[0]) { // of Yajra: it runs the query, and the functions get each row
       const held = this.eval(given[0], scope);
-      if (held.is === "query") { this.finishQuery(held, "Read a page of rows", node, scope); return held.model ? { is: "models", model: held.model, loaded: new Map(), only: null } : { is: "row", table: held.table ?? "", many: true, only: null }; }
+      if (held.is === "query") { this.finishQuery(held, "Read a page of rows", node, scope); return held.model ? { is: "models", model: held.model, loaded: new Loaded(), only: null } : { is: "row", table: held.table ?? "", many: true, only: null }; }
       if (held.is === "models") return held;
     }
     if (last === "Storage" && /^(disk|drive|cloud|build|fake)$/.test(name)) { given.forEach((a) => this.eval(a, scope)); return { is: "object", klass: "Illuminate\\Filesystem\\FilesystemAdapter", props: new Map() }; }
@@ -2090,7 +2146,7 @@ export class Tracer {
         for (const k of found?.keys ?? []) this.use(owner.model.table, "read", [k]);
         for (const one of kinds) {
           const target = this.classesOf(this.eval(one?.key ?? one?.value, scope)).map((c) => this.models.get(c)).find(Boolean);
-          if (target) { this.data("read", target.table, `Load ${relation}`, [target.key], [], scope, node); if (one.key) this.eager(target, this.names(one.value), new Map(), scope, node, this.shapes([one.value], scope)); }
+          if (target) { this.data("read", target.table, `Load ${relation}`, [target.key], [], scope, node); if (one.key) this.eager(target, this.names(one.value), new Loaded(), scope, node, this.shapes([one.value], scope)); }
         }
         if (!kinds.length) this.unsure(`The relation ${relation ?? ""} can lead to several tables`, scope, node);
         return owner;
@@ -2328,8 +2384,7 @@ export class Tracer {
           for (const [table, more] of inner.extra) this.data("read", table, `Joined to ${target.table}`, more, [], scope, node);
         }
         done.add(prefix);
-        const entry: { only: string[] | null; loaded: Loaded } = place.get(part) ?? { only: last, loaded: between(relation, new Map()) };
-        place.set(part, entry);
+        const entry = place.add(part, last, relation);
         if (inner.with.length) this.eager(target, inner.with, entry.loaded, scope, node, inner.shaped);
         place = entry.loaded;
         owner = target;
@@ -2547,7 +2602,7 @@ export class Tracer {
     if (model && /^(make|makeMany|newModelInstance)$/.test(name)) { // not saved yet
       const held = given[0] ? this.eval(given[0], scope) : null, keys = held?.is !== "array" ? null : name === "makeMany" ? beneath(held) : held.keys;
       if (held && (!keys || (held.is === "array" && held.open))) this.unsure("The columns are chosen while running", scope, node);
-      const made: Value = { ...one(model), loaded: between(query.relation, new Map()), bound: "new", pending: new Set([...(keys ?? []), ...ownKeys(query.relation)]) };
+      const made: Value = { ...one(model), loaded: new Loaded(query.relation), bound: "new", pending: new Set([...(keys ?? []), ...ownKeys(query.relation)]) };
       return name === "makeMany" ? { is: "array", keys: null, items: new Map(), each: made } : made;
     }
     if (/^(latest|oldest)?ofMany$/i.test(name)) {
@@ -2691,7 +2746,7 @@ export class Tracer {
     this.settle(query);
     query.done = true;
     if (query.relation?.kind === "belongsTo") this.use(query.pivotOf!.table, "read", query.relation.keys);
-    if (!query.table) { this.unsure("The name of the table is chosen while running", scope, node); return new Map(); }
+    if (!query.table) { this.unsure("The name of the table is chosen while running", scope, node); return new Loaded(); }
     const mine = this.tables.get(query.table);
     if (mine && !mine.inferred) for (const c of [...query.reads]) { // a column without its table, of a table that is joined
       const from = mine.columns.has(c) ? undefined : [...query.extra.keys()].find((t) => !query.inner.has(t) && t !== query.relation?.pivot && this.tables.get(t)?.columns.has(c) && !this.tables.get(t)!.inferred);
@@ -2704,7 +2759,7 @@ export class Tracer {
     }
     this.data("read", query.table, [message, ...query.notes].join(" "), query.reads, [], scope, node);
     for (const [table, columns] of query.extra) if (table !== query.relation?.pivot) this.data("read", table, query.inner.has(table) ? "Looked up inside this query" : `Joined to ${query.table}`, columns, [], scope, node);
-    const loaded: Loaded = between(query.relation, new Map());
+    const loaded = new Loaded(query.relation);
     if (query.model) this.eager(query.model, query.with, loaded, scope, node, query.shaped);
     return loaded;
   }
@@ -2725,7 +2780,7 @@ export class Tracer {
     const fails = name.endsWith("OrFail") ? ", or answer 404" : "";
     const message = words[name] ? words[name] + (NUMBER.has(name) ? value : "") : ONE.has(name) ? `Find ${a(thing)}${fails}` : NUMBER.has(name) ? `List${value} of ${plural(thing)}` : `List ${plural(thing)}${/aginate/.test(name) ? ", page by page" : ""}`;
     const loaded = this.finishQuery(query, message, node, scope), only = query.only ?? null;
-    if (query.named?.size) NAMED.set(loaded, query.named);
+    if (query.named?.size) loaded.named = new Map(query.named);
     const result: Value = !query.table ? OTHER : query.model ? (ONE.has(name) ? one(query.model, loaded, only) : { is: "models", model: query.model, loaded, only }) : { is: "row", table: query.table, many: !ONE.has(name), only, named: new Map(query.named) };
     if (query.model && (name === "firstOrNew" || name === "findOrNew")) return either([one(query.model, loaded, only), { ...one(query.model), bound: "new", pending: new Set([...found, ...ownKeys(query.relation)]) }]);
     if (/^(findOr|firstOr|existsOr|doesntExistOr)$/.test(name)) return either([result, ...values.filter((v) => v.is === "function" || v.is === "method").map((v) => this.invoke(v, [], scope, node))]);
@@ -2766,7 +2821,7 @@ export class Tracer {
         if (model && /^(forceCreate|save)/.test(name)) columns = [...(columns ?? []), ...this.changed(model, columns ?? [], scope, node)];
         this.data(kind, table, message, reads, [...(columns ?? []), ...extra, ...born], scope, node); if (!columns) this.unsure("The columns are not written out", scope, node); }
     };
-    const made: Value = model ? { ...one(model), loaded: between(relation, new Map()) } : OTHER;
+    const made: Value = model ? { ...one(model), loaded: new Loaded(relation) } : OTHER;
     const join = (given: string[]) => { if (relation?.pivot && /ToMany$|edByMany$/.test(relation.kind)) this.data("create", relation.pivot, `Add the ${relation.name} of the ${snake(query.pivotOf!.klass.short).replaceAll("_", " ")}`, [], [...relation.keys, ...given], scope, node); };
     if (/Using$/.test(name)) { // INSERT INTO ... SELECT
       const held = this.callable(given[1], scope) ?? values[1], sub = held?.is === "query" ? held : fresh(null, null, query.connection);
@@ -2779,7 +2834,7 @@ export class Tracer {
       put("create", `Add ${/Many|^insert$/.test(name) ? plural(thing) : a(thing)}`, [], given.length || name !== "create" ? keysOf(values[0]) : [], own); // create() alone leaves all to the defaults
       if (model && /^(create|forceCreate)/.test(name) && !name.endsWith("Quietly")) this.observe(made, "create", scope, node);
       if (model && !/^insert/.test(name)) join(/Many/.test(name) ? beneath(values[1]) : keysOf(values[1]) ?? []);
-      return /Many/.test(name) && model ? { is: "models", model, loaded: new Map(), only: null } : made;
+      return /Many/.test(name) && model ? { is: "models", model, loaded: new Loaded(), only: null } : made;
     }
     if (["updateOrCreate", "firstOrCreate", "updateOrInsert", "createOrFirst"].includes(name)) {
       const find = keysOf(values[0]) ?? [], rest = keysOf(values[1]);
@@ -3083,7 +3138,7 @@ export class Tracer {
 
 /** What a queue hands to a job: the same rows, read again, without the relations loaded so far. */
 function separate(value: Value): Value {
-  if (value.is === "model") return { ...value, pending: new Set(), loaded: new Map() };
+  if (value.is === "model") return { ...value, pending: new Set(), loaded: new Loaded() };
   if (value.is === "object") return { ...value, props: new Map([...value.props].map(([k, v]) => [k, v === value ? v : separate(v)])) };
   return value;
 }
@@ -3108,11 +3163,6 @@ function namedText(named: Iterable<[string, Ref[]]> | undefined): string {
   if (named) for (const [k, r] of named) s += `${s && ","}${k}${refsText(r)}`;
   return s;
 }
-function loadedText(l: Loaded): string {
-  let s = "";
-  if (l.size) for (const [k, v] of l) s += `${s && ","}${k}(${v.only}|${loadedText(v.loaded)})`;
-  return s + namedText(NAMED.get(l)) + (BETWEEN.get(l)?.pivot ?? "") + (ROWS.get(l)?.pending.size ? `!${[...ROWS.get(l)!.pending]}` : "");
-}
 /** The texts of values with their names, or null when one of them has none. */
 function partsText(parts: Iterable<[string, Value]>, depth: number): string | null {
   let s = "";
@@ -3131,8 +3181,8 @@ function fingerprint(value: Value, depth = 0): string | null {
     case "connection": return `db:${value.name}`;
     case "field": return `f:${refsText(value.refs)}`;
     case "request": return `r:${value.klass}:${value.rules}`;
-    case "model": return `m:${value.model.klass.name}:${value.bound}:${value.only}:${value.pending.size ? [...value.pending] : ""}:${loadedText(value.loaded)}`;
-    case "models": return `ms:${value.model.klass.name}:${value.only}:${loadedText(value.loaded)}`;
+    case "model": return `m:${value.model.klass.name}:${value.bound}:${value.only}:${value.pending.size ? [...value.pending] : ""}:${value.loaded.text()}`;
+    case "models": return `ms:${value.model.klass.name}:${value.only}:${value.loaded.text()}`;
     case "row": return `w:${value.table}:${value.many}:${value.only}:${namedText(value.fields)}:${namedText(value.named)}`;
     case "object": { const inner = partsText(value.props, depth); return inner === null ? null : `o:${value.klass}{${inner}}`; }
     case "resource": { const inner = fingerprint(value.inner, depth + 1); return inner === null ? null : `res:${value.klass}{${inner}}`; }
@@ -3183,19 +3233,11 @@ function beneath(value: Value | undefined): string[] {
 
 function copy(value: Value, depth = 0): Value | null {
   if (depth > 6) return null;
-  const loaded = (l: Loaded): Loaded => {
-    const next: Loaded = new Map([...l].map(([k, v]) => [k, { only: v.only, loaded: loaded(v.loaded) }])), names = NAMED.get(l);
-    if (names) NAMED.set(next, names);
-    between(BETWEEN.get(l), next);
-    const row = ROWS.get(l);
-    if (row) ROWS.set(next, { ...row, pending: new Set(row.pending), loaded: next });
-    return next;
-  };
   const each = (parts: Iterable<[string, Value]>): Map<string, Value> | null => { const m = new Map<string, Value>(); for (const [k, v] of parts) { const c = copy(v, depth + 1); if (!c) return null; m.set(k, c); } return m; };
   switch (value.is) {
     case "query": case "function": case "method": return null;
-    case "model": return { ...value, pending: new Set(value.pending), loaded: loaded(value.loaded) };
-    case "models": return { ...value, loaded: loaded(value.loaded) };
+    case "model": return { ...value, pending: new Set(value.pending), loaded: value.loaded.copy() };
+    case "models": return { ...value, loaded: value.loaded.copy() };
     case "row": return { ...value, named: new Map(value.named) };
     case "object": { const props = each(value.props); return props && { ...value, props }; }
     case "resource": { const inner = copy(value.inner, depth + 1); return inner && { ...value, inner }; }
