@@ -92,6 +92,22 @@ Found in Krayin, Pterodactyl and OpnForm:
 - `Gate::before()` and `Gate::after()`, which run at every check.
 - What a relation asks for by itself beyond its own table, as in `$this->hasMany(Item::class)->with('list')`, `->join(...)` or
   `->wherePivot(...)`. In Monica this left out the table `value_lists` in 42 APIs.
+- What `$this->whenLoaded('user')` gives in a resource, when the query has loaded it: `UserResource::make(...)` around it, a
+  function after it, or the row itself. The same for `mergeWhen()`, `parent::toArray()` with more beside it, `compact()` and
+  `toResource()`.
+- Lists that are joined, split or grown: `merge()`, `concat()`, `push()`, `flatten()`, `collapse()`, `pluck()` of a relation,
+  `flatMap()`, `mapToGroups()`, `zip()`, `reduce()`, `array_merge()`, `array_push()`, `array_column()`, `+=`, `Arr::set()` and
+  `$rows[$key][] = $row`. The columns that were read from their rows afterwards were left out.
+- `implode('title')`, `loadMissing()`, `loadCount()`, `loadMax()` and `toQuery()` of a list of rows, `whereAttachedTo()`,
+  `createOrFirst()`, and the functions for a page of Inertia.
+- A relation that builds on another one, as in `return $this->comments()->where('live', 1)`.
+- A migration that does one thing for SQLite and another for the rest: only the way of the usual database is read now. In Koel
+  the columns `id` and `artist_id` were missing from the tables `albums` and `artists`.
+- Migrations that take names from the settings, as in `Schema::create(config('permission.table_names')['roles'], ...)`, and
+  those with a method for some of their columns, as in `$this->money($table)`. In Koel five tables were missing.
+- Two objects of one class, of which either can be meant: what the second one holds was dropped.
+- Scout, and `astrotomic/laravel-translatable` with the columns that a model has in its table of translations.
+- A route whose prefix comes from the settings.
 - `$x instanceof Post` tells what `$x` is: inside the condition, below one that leaves, in `match (true)` and in `? :`. Code
   below a condition that always leaves is no longer followed. A listener that only acts on users, for example, is no longer
   followed into its work for assets.

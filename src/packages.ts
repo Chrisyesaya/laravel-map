@@ -1,6 +1,13 @@
 // What some packages do that many projects build on, described in PHP of our own and only as far as tables are concerned.
 // Code in vendor is not read. A project that builds on one of these is followed through the description instead.
 
+/** What config() gives for a package whose settings the project has not made its own. */
+export const SETTINGS: Record<string, string> = {
+  permission: `<?php return ['table_names' => ['roles' => 'roles', 'permissions' => 'permissions', 'model_has_permissions' => 'model_has_permissions', 'model_has_roles' => 'model_has_roles', 'role_has_permissions' => 'role_has_permissions'],
+    'column_names' => ['role_pivot_key' => null, 'permission_pivot_key' => null, 'model_morph_key' => 'model_id', 'team_foreign_key' => 'team_id'], 'teams' => false];`,
+  activitylog: "<?php return ['table_name' => 'activity_log', 'database_connection' => null];",
+};
+
 /** The name of a class or trait, with the place that is named for it and its description. A description with a file of
  * settings uses the names of that file for {such} words, or the names after the colon. What {is?written so?} counts when that
  * file turns it on. */
@@ -491,6 +498,69 @@ namespace Spatie\\MediaLibrary {
 }
 `;
 for (const name of ["InteractsWithMedia", "MediaCollections\\Models\\Media", "MediaCollections\\FileAdder"]) PACKAGES[`Spatie\\MediaLibrary\\${name}`] = { place: "vendor/spatie/laravel-medialibrary", code: MEDIA, settings: "config/media-library.php" };
+
+// https://github.com/laravel/scout: what is searched is in the index, and the rows are then read by their keys
+const SCOUT = `<?php
+namespace Laravel\\Scout;
+
+class Builder {
+  public function __construct(public $found) {}
+  public function __call($method, $arguments) { return $this; }
+  public function query($callback) { $callback($this->found); return $this; }
+  public function get() { return $this->found->whereKey([1])->get(); }
+  public function first() { return $this->found->whereKey([1])->first(); }
+  public function cursor() { return $this->found->whereKey([1])->cursor(); }
+  public function paginate($perPage = null, $pageName = 'page', $page = null) { return $this->found->whereKey([1])->paginate($perPage); }
+  public function simplePaginate($perPage = null, $pageName = 'page', $page = null) { return $this->found->whereKey([1])->simplePaginate($perPage); }
+}
+class Engine { public function __call($method, $arguments) { return null; } }
+trait Searchable {
+  public static function bootSearchable() { static::saved(function ($model) { $model->searchable(); }); }
+  public static function search($query = '', $callback = null) { return new Builder(static::query()); }
+  public static function makeAllSearchable($chunk = null) { static::query()->get()->each(fn ($one) => $one->searchable()); }
+  public static function withoutSyncingToSearch($callback) { return $callback(); }
+  public static function enableSearchSyncing() {}
+  public static function disableSearchSyncing() {}
+  public static function removeAllFromSearch() {}
+  public function searchable() { $this->toSearchableArray(); }
+  public function searchableSync() { $this->toSearchableArray(); }
+  public function unsearchable() {}
+  public function unsearchableSync() {}
+  public function queueMakeSearchable($models) { $models->each(fn ($one) => $one->toSearchableArray()); }
+  public function syncMakeSearchable($models) { $this->queueMakeSearchable($models); }
+  public function queueRemoveFromSearch($models) {}
+  public function syncRemoveFromSearch($models) {}
+  public function makeSearchableUsing($models) { return $models; }
+  public function searchableUsing() { return new Engine; }
+  public function shouldBeSearchable() { return true; }
+  public function toSearchableArray() { return $this->toArray(); }
+  public function getScoutKey() { return $this->getKey(); }
+  public function getScoutKeyName() { return $this->getKeyName(); }
+}
+`;
+for (const name of ["Searchable", "Builder"]) PACKAGES[`Laravel\\Scout\\${name}`] = { place: "vendor/laravel/scout", code: SCOUT };
+
+// https://github.com/Astrotomic/laravel-translatable: schema.ts adds the relations, as their model has the name of this one with "Translation" behind it
+PACKAGES["Astrotomic\\Translatable\\Translatable"] = { place: "vendor/astrotomic/laravel-translatable", code: `<?php
+namespace Astrotomic\\Translatable;
+
+trait Translatable {
+  public function translate($locale = null, $withFallback = false) { return $this->translations->firstWhere('locale', $locale); }
+  public function translateOrDefault($locale = null) { return $this->translate($locale); }
+  public function translateOrFail($locale) { return $this->translate($locale); }
+  public function getTranslation($locale = null, $withFallback = null) { return $this->translate($locale); }
+  public function hasTranslation($locale = null) { return (bool) $this->translate($locale); }
+  public function deleteTranslations($locales = null) { $this->translations()->get()->each(fn ($one) => $one->delete()); }
+  public function scopeTranslated($query) { return $query->has('translations'); }
+  public function scopeTranslatedIn($query, $locale = null) { return $query->whereHas('translations', fn ($q) => $q->where('locale', $locale)); }
+  public function scopeNotTranslatedIn($query, $locale = null) { return $query->whereDoesntHave('translations', fn ($q) => $q->where('locale', $locale)); }
+  public function scopeWithTranslation($query, $locale = null) { return $query->with(['translations' => fn ($q) => $q->where('locale', $locale)]); }
+  public function scopeWhereTranslation($query, $field, $value, $locale = null) { return $query->whereHas('translations', fn ($q) => $q->where($field, $value)->where('locale', $locale)); }
+  public function scopeOrWhereTranslation($query, $field, $value, $locale = null) { return $query->orWhereHas('translations', fn ($q) => $q->where($field, $value)->where('locale', $locale)); }
+  public function scopeWhereTranslationLike($query, $field, $value, $locale = null) { return $query->whereHas('translations', fn ($q) => $q->where($field, $value)->where('locale', $locale)); }
+  public function scopeOrWhereTranslationLike($query, $field, $value, $locale = null) { return $query->orWhereHas('translations', fn ($q) => $q->where($field, $value)->where('locale', $locale)); }
+}
+` };
 
 function SANCTUM(): string {
   return `<?php

@@ -69,7 +69,7 @@ test("queries: scopes, conditions in closures, relations and joins", () => {
 });
 
 test("answers: a resource sends only what it names, a model everything that is not hidden", () => {
-  assert.deepEqual(sent("GET /api/products"), { products: "id name price stock", categories: "name" });
+  assert.deepEqual(sent("GET /api/products"), { products: "id name price stock", categories: "name", tags: "id label" });
   assert.equal(sent("GET /api/orders").orders, "coupon_id created_at id paid_at status total updated_at user_id");
   assert.deepEqual(sent("GET /api/orders/{order}").users, "id name");
   assert.ok(!Object.values(result.apis).some((a) => a.tables.some((t) => t.sent.includes("password"))));
