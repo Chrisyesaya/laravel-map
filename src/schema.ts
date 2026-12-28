@@ -356,6 +356,8 @@ function ordered(call: Node, name: string): Node[] {
 // -- routes ----------------------------------------------------------------------------
 
 interface Group { prefix: string; middleware: string[]; without: string[]; name: string; controller: string | null; namespace: string | null; stack: string; vars: Map<string, Node> }
+/** Methods of Route that only set something, and make no route by themselves. */
+const SETTINGS = /^(prefix|name|as|middleware|withoutMiddleware|controller|namespace|domain|where\w*|scopeBindings|withoutScopedBindings|can|missing|macro|mixin|bind|model|pattern|patterns|substituteBindingsUsing|substituteImplicitBindings\w*|current\w*|is|has|input|getRoutes|getCurrentRoute|resourceVerbs|resourceParameters|singularResourceParameters|matched|aliasMiddleware|middlewareGroup|pushMiddlewareToGroup|prependMiddlewareToGroup|removeMiddlewareFromGroup|hasMacro|metadata|setRoutes|getLastGroupPrefix)$/;
 const VERBS = new Set(["get", "post", "put", "patch", "delete", "options", "any", "match"]);
 const RESOURCE = [["GET", "", "index"], ["GET", "/create", "create"], ["POST", "", "store"], ["GET", "/{*}", "show"], ["GET", "/{*}/edit", "edit"], ["PUT", "/{*}", "update"], ["DELETE", "/{*}", "destroy"]];
 const SINGLE = [["GET", "", "show"], ["GET", "/edit", "edit"], ["PUT", "", "update"]];
@@ -365,6 +367,20 @@ export function readRoutes(project: Project): { routes: Route[]; problems: Probl
   const own = project.files.filter((f) => /^routes\/|\/[Rr]outes\//.test(f.path) && !/console|channels/.test(f.path));
   const start = (stack: string, prefix = stack === "api" ? "api" : ""): Group => ({ prefix, middleware: [], without: [], name: "", controller: null, namespace: null, stack, vars: new Map() });
   const loaded = new Set<string>(), open: string[] = [];
+
+  const running: Node[] = [];
+  /** Route::macro("crud", function ($name) { ... }), wherever it is. */
+  const macro = (name: string): { file: File; node: Node } | undefined => {
+    if (!macros) {
+      macros = new Map();
+      for (const file of project.files) if (file.source.includes("Route::macro(")) for (const n of walk(file.tree)) {
+        const [title, body] = n.kind === "call" && n.what.kind === "staticlookup" && text(n.what.offset) === "macro" && text(n.what.what).split("\\").at(-1) === "Route" ? args(n) : [];
+        if (isString(title) && (body?.kind === "closure" || body?.kind === "arrowfunc")) macros.set(title.value, { file, node: body });
+      }
+    }
+    return macros.get(name);
+  };
+  let macros: Map<string, { file: File; node: Node }> | null = null;
 
   /** Reads one file of routes, inside the group that loads it. */
   const load = (place: string, group: Group, from: File, line: number): void => {
@@ -392,6 +408,22 @@ export function readRoutes(project: Project): { routes: Route[]; problems: Probl
     const names = (n: Node): string[] => { const list = held(n); return (list?.kind === "array" ? list.items.map((i: Node) => i?.value) : [list]).map(say).filter((s: string | null) => s !== null); };
     if (node?.kind === "assign" && node.left.kind === "variable") { outer.vars.set(node.left.name, node.right); expression(file, node.right, outer); return; }
     if (node?.kind === "include") { const place = say(node.target); if (place) load(place, outer, file, node.loc.start.line); return; }
+    /** A function or macro that makes routes, with what it is given. */
+    const run = (made: { file: File; node: Node }, given: Node[], group: Group): void => {
+      if (running.includes(made.node)) return;
+      running.push(made.node);
+      const vars = new Map<string, Node>(made.node.arguments.map((p: Node, i: number) => {
+        const one = held(given.find((a) => a?.kind === "namedargument" && a.name === text(p.name))?.value ?? given[i] ?? p.value), value = one && one.kind !== "array" ? project.literal(file, one, outer.vars) : null;
+        return [text(p.name), value === null ? one : { ...one, kind: "string", value }]; // a name as it is read here, not there
+      }));
+      if (made.node.kind === "arrowfunc") expression(made.file, made.node.body, { ...group, vars }); else statements(made.file, made.node.body.children, { ...group, vars });
+      running.pop();
+    };
+    if (node?.kind === "call" && node.what.kind === "name") {
+      const made = project.functions.get(project.resolve(file, node.what).toLowerCase()) ?? project.functions.get(text(node.what).toLowerCase());
+      if (made && [...walk(made.node.body)].some((n) => n.kind === "staticlookup" && text(n.what).split("\\").at(-1) === "Route")) run(made, args(node), outer);
+      return;
+    }
     const { root, calls } = chain(node);
     if (!calls.length) return;
     if (text(root).split("\\").at(-1) !== "Route" && !isRouter(root, outer.vars)) {
@@ -416,7 +448,12 @@ export function readRoutes(project: Project): { routes: Route[]; problems: Probl
       }
     };
     attributes(calls.slice(0, at === -1 ? undefined : at));
-    if (!action) return;
+    if (!action) {
+      const own = calls.find((c) => !SETTINGS.test(c.name)), made = own && macro(own.name);
+      if (own && made) run(made, own.args, group);
+      else if (own && root?.kind === "name") problems.push({ text: `Route::${own.name}() is not known here, so routes that it may make are not listed`, file: file.path, line });
+      return;
+    }
     const option = (list: Node, name: string): Node => (held(list)?.kind === "array" ? held(list).items.find((i: Node) => i?.key?.value === name)?.value : undefined);
     if (action.name === "group") {
       const options = action.args.length > 1 ? action.args[0] : null, body = action.args.at(-1);
