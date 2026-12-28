@@ -249,3 +249,31 @@ test("a resource in a folder names only itself in the address", () => {
   });
   assert.deepEqual(apis.map((a) => a.uri), ["/admin/api-tokens/{api_token}", "/a/posts/{post}/comments/{comment}"]);
 });
+
+const BOUNCER = {
+  "app/Models/User.php": "class User extends \\Illuminate\\Foundation\\Auth\\User { use \\Silber\\Bouncer\\Database\\HasRolesAndAbilities; }",
+  "database/migrations/2030_01_01_000000_t.php": "return new class extends Migration { public function up() { Schema::create('abilities', function ($t) { $t->id(); $t->string('name'); $t->string('title'); $t->bigInteger('entity_id'); $t->string('entity_type'); $t->boolean('only_owned'); }); Schema::create('roles', function ($t) { $t->id(); $t->string('name'); }); Schema::create('assigned_roles', function ($t) { $t->id(); $t->bigInteger('role_id'); $t->bigInteger('entity_id'); $t->string('entity_type'); }); Schema::create('permissions', function ($t) { $t->id(); $t->bigInteger('ability_id'); $t->bigInteger('entity_id'); $t->string('entity_type'); $t->boolean('forbidden'); }); } };",
+};
+const MAY = "abilities r:entity_id,entity_type,id,name,only_owned | assigned_roles r:entity_id,entity_type,role_id | permissions r:ability_id,entity_id,entity_type,forbidden | roles r:id";
+const ALLOWED: [title: string, body: string, expected: string][] = [
+  ["a check of the facade", "return [BouncerFacade::can('edit', Post::first())];", MAY.replace("| roles", "| posts | roles")],
+  ["a check on the user", "return $request->user()->can('edit') ? 1 : 0;", MAY],
+  ["roles that are replaced", "BouncerFacade::sync($request->user())->roles(['a']); return 1;", "assigned_roles r:entity_id,entity_type,role_id w:entity_id,entity_type,role_id d | roles r:id,name"],
+  ["an ability that is taken away", "BouncerFacade::disallow('admin')->to('edit'); return 1;", "abilities r:entity_id,entity_type,id,name | permissions r:ability_id,entity_id,entity_type d | roles r:name"],
+  ["users with a role", "return \\App\\Models\\User::whereIs('admin')->get();", "assigned_roles r:entity_id,entity_type,role_id | roles r:id,name | users"],
+];
+for (const [title, body, expected] of ALLOWED) test(`bouncer: ${title}`, () => assert.equal(show(api(body.replaceAll("BouncerFacade", "\\Silber\\Bouncer\\BouncerFacade"), BOUNCER)), expected));
+
+test("laravel-auditing: an event of the project's own", () => assert.equal(show(api("Event::dispatch(new \\OwenIt\\Auditing\\Events\\AuditCustom(\\App\\Models\\Thing::first())); return 1;", AUDITS)), "audits w:auditable_id,auditable_type,event,ip_address,new_values,old_values,tags,url,user_agent,user_id,user_type | posts"));
+
+const SERVICE = { "app/Services/Keys.php": "class Keys { public function __construct(private \\Vendor\\Keys\\Generate $generate) {} public function run($post) { return ($this->generate)($post); } public function make($post) { return $this->generate->make($post); } public function plain() { return $this->generate->make(1); } }" };
+const LEAVES: [body: string, unsure: string[]][] = [
+  ["return app(\\App\\Services\\Keys::class)->run(Post::first());", ["Post is handed to Generate, which is code of a package"]],
+  ["return app(\\App\\Services\\Keys::class)->make(Post::first());", ["Post is handed to Generate->make(), which is code of a package"]],
+  ["return app(\\App\\Services\\Keys::class)->plain();", []],
+  ["return \\Vendor\\Keys\\Store::put(Post::all());", ["Post is handed to Store::put(), which is code of a package"]],
+  ["return new \\Vendor\\Keys\\Store(Post::first());", ["Post is handed to Store, which is code of a package"]],
+  ["auth()->guard('web')->login(\\App\\Models\\User::first()); return 1;", []],
+  ["\\Webmozart\\Assert\\Assert::notNull(Post::first()); return 1;", []],
+];
+for (const [body, unsure] of LEAVES) test(`a row that leaves the project: ${body}`, () => assert.deepEqual(flat(api(body, SERVICE).steps).filter((s) => s.kind === "unsure").map((s) => s.text), unsure));

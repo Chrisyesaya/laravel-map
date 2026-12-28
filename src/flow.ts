@@ -152,6 +152,8 @@ const HARMLESS = /^(get|set|is|was|has|merge|sync|unset|offset|to|make|broadcast
 /** Methods of Laravel's own model among those names. On a model with a trait of a package, any other may be of the package: $user->hasRole(), $post->getFirstMedia(). */
 const LARAVEL = /^(get(Attributes?|AttributeValue|RawOriginal|Original|Changes|Dirty|Previous|Key(Name|Type)?|Qualified\w+|Table|Connection(Name|Resolver)?|Route(Key|KeyName)|QueueableId|Queueable\w+|Hidden|Visible|Fillable|Guarded|Casts|Dates|DateFormat|Appends|PerPage|Relations?|RelationValue|MorphClass|ForeignKey|ObservableEvents|TouchedRelations|(Created|Updated|Deleted)AtColumn|Incrementing|GlobalScopes?|Auth\w+|Remember\w+|Email\w+|MutatedAttributes|ArrayableItems)|set(Attribute|RawAttributes|Relations?|Connection|Hidden|Visible|Appends|KeyName|KeyType|Incrementing|PerPage|DateFormat|(Created|Updated)At|RememberToken|Touch\w*|UniqueIds)|has(Attribute|Cast|Getter|GetMutator|SetMutator|AttributeMutator|Appended|GlobalScope|NamedScope|AnyGlobalScopes|VerifiedEmail)|is(Dirty|Clean|Not|Fillable|Guarded|Unguarded|Relation|Ignoring\w*|ForceDeleting|SoftDeletable|ClassCastable|RelationLoaded|Broadcast\w*)|was(Changed|RecentlyCreated)|merge(Casts|Fillable|Guarded|Appends|Hidden|Visible|AttributesFrom\w+)|sync(Original(Attributes?)?|Changes)|unset(Relations?|EventDispatcher)|offset\w+|to(Array|Json|PrettyJson|Resource\w*|Base|Sql|RawSql)|make(Hidden|Visible)(If)?|broadcast\w+|qualify\w+|without\w+|discardChanges|initialize\w+|fire\w+|uses(Timestamps|UniqueIds)|resolve\w+|route\w+|encode\w+|from(Json|DateTime|Float|Encrypted\w+)|as(Date\w*|Json|Timestamp|Decimal)|add(ObservableEvents|GlobalScopes?|Hidden|Visible))$/;
 /** What a resource does by itself. Anything else that is called on it, it hands on to its row. */
+/** Code that does not look into a row that it gets, or only to write it out. */
+const TRUSTED = /^(Illuminate|Symfony|Carbon|Psr|Monolog|Ramsey|GuzzleHttp|Inertia|Doctrine|League\\Fractal|PhpParser|Webmozart|Prettus\\Repository\\Events)\\/;
 const RESOURCE = /^(response|resolve|toResponse|withResponse|jsonSerialize|toJson|preserveQuery|withQuery|jsonOptions|when|unless|whenHas|whenNotNull|whenNull|whenCounted|whenExistsLoaded|whenAppended|whenAggregated|whenPivotLoaded|whenPivotLoadedAs|transform|merge|mergeWhen|mergeUnless|attributes)$/;
 /** Helpers of Laravel whose result has nothing to do with a table. */
 const HELPERS = new Set("now today str response redirect back logger info report view url route asset cookie fake validator bcrypt encrypt decrypt trans __ literal storage_path public_path base_path app_path config request http process context uri broadcast precognitive to_route".split(" "));
@@ -716,6 +718,14 @@ export class Tracer {
     if (uses) this.unsure(`${klass.short} is handed to ${to}, which may run its code`, scope, node);
   }
 
+  /** A row that the code of a package gets, which can load its relations, change it, or keep something about it. */
+  private leaves(klass: string, value: Value, to: string, scope: Scope, node: Node): void {
+    klass = klass.split("@").at(-1)!.replace(/^\\/, ""); // "web@..." is the guard web
+    if (!klass.includes("\\") || this.project.classes.has(klass) || TRUSTED.test(klass)) return;
+    const all = value.is === "either" ? value.options : [value], one = all.find((v) => v.is === "model" || v.is === "models");
+    if (one && (one.is === "model" || one.is === "models")) this.unsure(`${one.model.klass.short} is handed to ${to}, which is code of a package`, scope, node);
+  }
+
   /** Reflection only reads about a class, unless the file also makes objects or runs methods with it. */
   private looks(klass: string, scope: Scope): boolean {
     return /^Reflection(Class|Object|Enum|Property|NamedType|ClassConstant)$/.test(short(klass)) && !/newInstance|->(invoke|getValue|setValue|getClosure)/.test(scope.file.source);
@@ -909,7 +919,7 @@ export class Tracer {
     if (name === "Illuminate\\Http\\Request") return { is: "request", klass: null, rules: null };
     if (/^Illuminate\\.*Collection$/.test(name)) return { is: "array", keys: null, items: new Map(), each: UNKNOWN };
     if (this.project.is(name, "FormRequest")) return { is: "request", klass: name, rules: null };
-    if (!this.project.classes.has(name)) return null;
+    if (!this.project.classes.has(name)) return name.includes("\\") && !TRUSTED.test(name) && type.resolution !== "rn" ? { is: "class", klass: name } : null; // of a package
     if (this.project.is(name, "Builder")) { const of = [...this.models.values()].filter((m) => this.builderOf(m) === name); if (of.length === 1) return this.begin(of[0]); }
     return this.make(name, [], by);
   }
@@ -1280,6 +1290,7 @@ export class Tracer {
       case "string": case "nowdoc": return { is: "text", value: node.value };
       case "encapsed": return written(node.value.map((part: Node) => this.asText(this.eval(part.expression ?? part, scope), scope, node)));
       case "nullkeyword": return NOTHING;
+      case "name": { const held = this.project.named(scope.file, node); return held ? this.eval(held.node, new Scope(held.file, null, null)) : OTHER; }
       case "yield": scope.results.push({ is: "array", keys: null, items: new Map(), each: this.eval(node.value, scope) }); return OTHER;
       case "yieldfrom": scope.results.push(this.eval(node.value, scope)); return OTHER;
       case "clone": if (node.properties) this.eval(node.properties, scope); return this.eval(node.what, scope);
@@ -1343,7 +1354,7 @@ export class Tracer {
           if (this.project.is(klass, "JsonResource") || this.project.is(klass, "ResourceCollection")) return this.resource(klass, first ?? OTHER, scope, node);
           if (/^League\\Fractal\\Resource\\(Collection|Item|Primitive)$/.test(klass)) return this.fractal(klass, given, scope, node);
           if (/^Symfony\\.*\\StreamedResponse$|^Illuminate\\.*\\StreamedEvent$/.test(klass)) { given.forEach((v) => { if (v.is === "function" || v.is === "method") this.invoke(v, [], scope, node); }); return { is: "class", klass }; } // it runs while the answer is sent
-          return this.project.classes.has(klass) ? this.make(klass, given) : (this.looks(klass, scope) || given.forEach((v) => this.handed(v, short(klass), scope, node)), { is: "class", klass });
+          return this.project.classes.has(klass) ? this.make(klass, given) : (this.looks(klass, scope) || given.forEach((v) => { this.handed(v, short(klass), scope, node); this.leaves(klass, v, short(klass), scope, node); }), { is: "class", klass });
         }));
       }
       case "array": {
@@ -1860,6 +1871,7 @@ export class Tracer {
       if (one.is === "function") return this.call1(one, given);
       if (one.is === "method") return this.follow(one.found, one.self, given, scope, node);
       const found = one.is === "object" ? this.project.method(one.klass, "__invoke") : null;
+      if (!found && (one.is === "object" || one.is === "class")) given.forEach((v) => this.leaves(one.klass, v, short(one.klass), scope, node));
       return found ? this.follow(found, one, given, scope, node) : OTHER;
     });
   }
@@ -2108,7 +2120,7 @@ export class Tracer {
     let result: Value = OTHER;
     for (const a of given) if (this.callable(a, scope)) result = this.closure(a, scope, []); else {
       const held = this.eval(a, scope);
-      if (last !== "Arr" && !(last === "Cache" && /^(put|forever|add|set|putMany)$/.test(name))) this.handed(held, `${last}::${name}()`, scope, node);
+      if (last !== "Arr" && !(last === "Cache" && /^(put|forever|add|set|putMany)$/.test(name))) { this.handed(held, `${last}::${name}()`, scope, node); this.leaves(klass, held, `${last}::${name}()`, scope, node); }
       if (held.is === "array" && last !== "Route") for (const one of new Set([...(held.list ?? []), ...held.items.values()])) if (one.is === "function") this.invoke(one, [], scope, node); // Inertia::render("Home", ["posts" => fn () => ...]) and Concurrency::run([fn () => ...])
     }
     if (this.guest(klass, name)) {
@@ -2451,7 +2463,12 @@ export class Tracer {
       const on = magic && this.handsOn(magic.node);
       if (on) { const inner = new Scope(magic.owner.file, magic.owner, owner); return this.each(this.eval(on, inner), (one) => this.on(one, name, node, scope)); }
       if (magic) return this.follow(magic, owner, [{ is: "text", value: name }, { is: "array", keys: null, items: new Map(), list: given.map((a) => this.callable(a, scope) ?? this.eval(a, scope)) }], scope, node);
-      given.forEach((a) => { if (this.callable(a, scope)) this.closure(a, scope, []); else this.handed(this.eval(a, scope), `${name}()`, scope, node); });
+      given.forEach((a) => {
+        if (this.callable(a, scope)) { this.closure(a, scope, []); return; }
+        const held = this.eval(a, scope);
+        this.handed(held, `${name}()`, scope, node);
+        this.leaves(owner.klass, held, `${short(owner.klass)}->${name}()`, scope, node);
+      });
       const abstract = klass && (klass.node.kind === "interface" || klass.node.isAbstract), declared = abstract && this.declares(klass, name);
       if (declared || (abstract && this.kinds(klass).some((k) => this.project.method(k.name, name)))) {
         const several = declared ? this.kinds(klass) : this.kinds(klass).filter((k) => this.project.method(k.name, name)), runs = several.map((k) => [k, this.project.method(k.name, name)] as const);
@@ -2537,7 +2554,11 @@ export class Tracer {
       return SAME.has(name) || /^(each|where.*|chunk|split|splitIn|partition|skip|slice|take|takeWhile|takeUntil|skipWhile|skipUntil|ensure|select|shuffle|nth|forPage|diff|intersect|duplicates|only|except|sliding|zip|pad|dedupe|getCollection|setCollection|items|withQueryString|appends|through|tap|pipe|when|unless|getIterator|lazy|remember|eager|values|collapse|flatten|sole|toBase|find|get|pull)$/.test(name) ? owner : item.is === "model" && !COUNTS.test(name) ? UNKNOWN : OTHER;
     }
     const before = this.steps.length;
-    for (const a of given) if (this.callable(a, scope)) this.closure(a, scope, []); else this.handed(this.eval(a, scope), `${name}()`, scope, node);
+    for (const a of given) if (this.callable(a, scope)) this.closure(a, scope, []); else {
+      const held = this.eval(a, scope);
+      this.handed(held, `${name}()`, scope, node);
+      if (owner.is === "class") this.leaves(owner.klass, held, `${short(owner.klass)}->${name}()`, scope, node);
+    }
     // save() or update() on something unknown may well change a table. Say so rather than stay silent.
     const root = node.what.what;
     if (name === "chain" || name === "withChain") { const jobs = this.eval(given[0], scope); if (jobs.is === "array") for (const one of jobs.list ?? []) this.job(one, scope, node); }

@@ -115,12 +115,16 @@ Found in Krayin, Pterodactyl and OpnForm:
 - Middleware `auth:sanctum` and guards of Passport now name the tables of their tokens, apart from those of the API.
 - Constants of a class in a variable, `$class::TABLE`, headers after `$resource->response()`, and `withPivot()` where a
   relation is loaded. In hi.events 111 more APIs have no *Not certain*.
+- Constants outside a class, `const MODELS = [...]` and `define()`, and methods that a trait renames inside another trait.
 - `Route::resource('admin/tokens', ...)` had `{admin/token}` in its address instead of `{token}`.
 - An event that dispatches itself, as in `PostSeen::dispatch($post)`, when it is not in a folder `Events`; the condition of
   `dispatchIf()`, which was taken for the first value; and jobs in `withChain()`.
 - `Artisan::call('tags:clean')` of a command in the project, the rows behind `$user->unreadNotifications`, and what
   `logout()` and `logoutOtherDevices()` write.
 - A method of a row that gives the row back, such as `unsetRelation()`, and a method of a trait under another name.
+- `silber/bouncer`: every check asks four tables, which was left out without a word. In Crater 72 more APIs are complete.
+- A row that is handed to the code of a package, as in `VerifyPasskey` of Laravel, says *Not certain*. Before, such an API
+  could be shown as complete although the package reads its own table.
 - `owen-it/laravel-auditing`, which adds a row at every change, and `kalnoy/nestedset`.
 - Two objects of one class, of which either can be meant: what the second one holds was dropped.
 - Scout, and `astrotomic/laravel-translatable` with the columns that a model has in its table of translations.
