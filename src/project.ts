@@ -3,12 +3,14 @@ import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { join, posix, relative, resolve } from "node:path";
 import phpParser from "php-parser";
-import { PACKAGES } from "./packages.ts";
+import { PACKAGES, SETTINGS } from "./packages.ts";
 
 /** A node of the PHP syntax tree. The parser has no useful types, so its fields stay open. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export type Node = any;
 
+/** A piece of code, with the file and class that its names belong to. */
+export interface Found { file: File; node: Node; klass: string | null }
 export interface File { path: string; namespace: string; uses: Map<string, string>; tree: Node; source: string; /** Not a file of the project, but the description of a package. */ described?: boolean }
 export interface Klass { name: string; short: string; file: File; node: Node; parent: string | null; interfaces: string[]; traits: string[] }
 
@@ -132,6 +134,77 @@ export class Project {
     return [Object.values(spaces ?? {}), classmap, files].flat(3).filter((p): p is string => typeof p === "string" && !relative(this.root, resolve(this.root, p)).startsWith("..") && !/^(database|tests|vendor)\b/.test(p));
   }
 
+  /** What a piece of code stands for, as it is written elsewhere: a variable, a constant, an entry of a list, or a setting
+   * such as config("permission.table_names"). The piece itself when it stands for nothing else, and null when that is not known. */
+  value(file: File, node: Node, vars: Map<string, Node> = new Map(), klass: string | null = null): Found | null {
+    if (!node || this.going > 30) return null; // $name = $names[$name]
+    this.going++;
+    try { return this.found(file, node, vars, klass); } finally { this.going--; }
+  }
+  private going = 0;
+  private found(file: File, node: Node, vars: Map<string, Node>, klass: string | null): Found | null {
+    const deeper = (n: Node, at: Found = { file, node: n, klass }) => this.value(at.file, n, at.file === file ? vars : new Map(), at.klass);
+    if (node.kind === "variable") { const held = vars.get(node.name); return held && held !== node ? deeper(held) : null; }
+    if (node.kind === "bin" && (node.type === "??" || node.type === "?:")) { const left = deeper(node.left); return !left || left.node.kind === "nullkeyword" ? deeper(node.right) : left; }
+    if (node.kind === "staticlookup" && node.offset?.kind === "identifier" && text(node.offset) !== "class") {
+      const name = ["selfreference", "staticreference"].includes(node.what.kind) || ["self", "static"].includes(text(node.what)) ? klass : this.resolve(file, node.what), found = name ? this.constant(name, text(node.offset)) : null;
+      return found && this.value(found.owner.file, found.value, new Map(), found.owner.name);
+    }
+    if (node.kind === "offsetlookup") {
+      const list = node.what && deeper(node.what), key = node.offset && this.literal(file, node.offset, vars, klass);
+      if (list?.node.kind === "nullkeyword") return list;
+      if (list?.node.kind !== "array" || key === null) return null;
+      const item = list.node.items.find((i: Node) => i?.key && this.literal(list.file, i.key, new Map(), list.klass) === key);
+      return item ? this.value(list.file, item.value, new Map(), list.klass) : list.node.items.some((i: Node) => i?.unpack) ? null : { ...list, node: { kind: "nullkeyword" } as Node };
+    }
+    if (node.kind === "call" && node.what.kind === "propertylookup" && node.what.what.name === "this" && klass) { // $this->table(), when that only returns something
+      const own = this.method(klass, text(node.what.offset)), said = own?.node.body?.children?.length === 1 && own.node.body.children[0].kind === "return" ? own.node.body.children[0].expr : null;
+      return said ? this.value(own!.owner.file, said, new Map(), klass) : null;
+    }
+    if (node.kind === "call") {
+      const given = args(node), name = node.what.kind === "name" ? text(node.what) : node.what.kind === "staticlookup" && /(^|\\)Config$/.test(text(node.what.what)) && text(node.what.offset) === "get" ? "config" : "";
+      if ((name === "array_keys" || name === "array_values") && given.length === 1) {
+        const list = deeper(given[0]);
+        return list?.node.kind === "array" && list.node.items.every((i: Node) => i && !i.unpack && (name === "array_values" || i.key)) ? { ...list, node: { ...list.node, items: list.node.items.map((i: Node) => ({ ...i, key: null, value: name === "array_keys" ? i.key : i.value })) } } : null;
+      }
+      if (name === "env") return given[1] ? deeper(given[1]) : { file, node: { kind: "nullkeyword" } as Node, klass };
+      if (name === "config" && given[0]) {
+        const path = this.literal(file, given[0], vars, klass), found = path === null ? null : this.setting(path);
+        return found?.node.kind === "nullkeyword" && given[1] ? deeper(given[1]) : found;
+      }
+      return null;
+    }
+    return { file, node, klass };
+  }
+
+  /** What config("a.b.c") gives, from the file config/a.php or from what a package puts there. */
+  private setting(path: string): Found | null {
+    const [name, ...parts] = path.split(".");
+    let file = this.settings.get(name);
+    if (file === undefined) {
+      const place = `config/${name}.php`, own = /^[\w-]+$/.test(name) && existsSync(join(this.root, place));
+      try {
+        const source = own ? this.read(join(this.root, place)) : SETTINGS[name];
+        file = source === undefined ? null : { path: place, namespace: "", uses: new Map(), tree: parser.parseCode(source, place), source };
+        if (file) for (const node of walk(file.tree)) if (node.kind === "usegroup") for (const u of node.items) file.uses.set(text(u.alias) || u.name.split("\\").at(-1)!, u.name.replace(/^\\/, ""));
+      } catch { file = null; }
+      this.settings.set(name, file);
+    }
+    const top = file && [...walk(file.tree)].find((n) => n.kind === "return")?.expr;
+    if (parts.length && file && SETTINGS[name] && file.source !== SETTINGS[name] && top?.kind === "array" && !top.items.some((i: Node) => i?.key && this.literal(file!, i.key) === parts[0])) { // Laravel adds what the package has at the top
+      const usual = (parser.parseCode(SETTINGS[name], name) as Node).children[0].expr.items.find((i: Node) => i.key.value === parts[0]);
+      if (usual) top.items.push(usual);
+    }
+    let held: Found | null = file && top ? { file, node: top, klass: null } : null;
+    for (const part of parts) {
+      if (held?.node.kind !== "array") return held?.node.kind === "nullkeyword" ? held : null;
+      const list: Found = held, item = list.node.items.find((i: Node) => i?.key && this.literal(list.file, i.key) === part);
+      held = item ? this.value(list.file, item.value, new Map(), null) : { ...list, node: { kind: "nullkeyword" } as Node };
+    }
+    return held;
+  }
+  private readonly settings = new Map<string, File | null>();
+
   /** The text that a piece of code stands for: a literal, a constant, a class name or these joined. Null when it is only known while running. */
   literal(file: File, node: Node, vars: Map<string, Node> = new Map(), klass: string | null = null): string | null {
     if (isString(node)) return node.value;
@@ -141,7 +214,8 @@ export class Project {
       case "number": return String(node.value);
       case "encapsed": return all(node.value);
       case "encapsedpart": return deeper(node.expression);
-      case "bin": return node.type === "." ? all([node.left, node.right]) : null;
+      case "bin": { if (node.type === ".") return all([node.left, node.right]); const held = this.value(file, node, vars, klass); return held && held.node !== node ? this.literal(held.file, held.node, new Map(), held.klass) : null; }
+      case "offsetlookup": { const held = this.value(file, node, vars, klass); return held ? this.literal(held.file, held.node, new Map(), held.klass) : null; }
       case "variable": { const held = vars.get(node.name); return held && held !== node ? deeper(held) : null; }
       case "propertylookup": { // $this->namespace in a service provider
         const owner = klass ?? [...this.classes.values()].find((k) => k.file === file)?.name;
@@ -163,7 +237,9 @@ export class Project {
         if (name === "app_path") return given[0] ? all(given)?.replace(/^\/?/, "/app/") ?? null : "/app";
         if (name === "dirname") return given[1] ? null : posix.dirname(deeper(given[0]) ?? "/");
         const made = node.what.kind === "propertylookup" && text(node.what.offset) === "getTable" && node.what.what.kind === "new" ? node.what.what.what : null;
-        return made?.kind === "name" ? this.tableOf(this.resolve(file, made)) : null;
+        if (made?.kind === "name") return this.tableOf(this.resolve(file, made));
+        const held = this.value(file, node, vars, klass ?? [...this.classes.values()].find((k) => k.file === file)?.name ?? null);
+        return held ? this.literal(held.file, held.node, new Map(), held.klass) : null;
       }
       default: return null;
     }

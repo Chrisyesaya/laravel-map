@@ -174,3 +174,39 @@ test("Gate::before() and Gate::after() run at every check", () => {
   for (const when of ["before", "after"]) assert.equal(show(api("return $request->user()->can('x');", boot(`Gate::${when}(function ($user, $ability) { return Tag::where('name', $ability)->exists(); });`))), "tags r:name");
   assert.equal(show(api("return $request->user()->can('x');", boot("Gate::before(fn ($user) => $user->email === 'admin');"))), "users r:email | ?"); // it does not ask which ability
 });
+
+const SEARCHED = { "app/Models/Thing.php": "class Thing extends \\Illuminate\\Database\\Eloquent\\Model { use \\Laravel\\Scout\\Searchable; protected $table = 'posts'; protected $guarded = []; public function toSearchableArray() { return ['t' => $this->title]; } }" };
+const LANGUAGES = { "app/Models/Thing.php": "class Thing extends \\Illuminate\\Database\\Eloquent\\Model { use \\Astrotomic\\Translatable\\Translatable; protected $table = 'posts'; public $translatedAttributes = ['name']; }",
+  "app/Models/ThingTranslation.php": "class ThingTranslation extends \\Illuminate\\Database\\Eloquent\\Model { protected $table = 'names'; }",
+  "database/migrations/2030_01_01_000000_t.php": "return new class extends Migration { public function up() { Schema::create('names', function ($t) { $t->id(); $t->foreignId('thing_id'); $t->string('locale'); $t->string('name'); }); } };" };
+const MORE: [title: string, files: Record<string, string>, body: string, expected: string][] = [
+  ["Scout: a search", SEARCHED, "return Thing::search('x')->query(fn ($q) => $q->where('status', 1))->paginate(5);", "posts r:id,status"],
+  ["Scout: a new row goes to the index", SEARCHED, "Thing::create(['views' => 1]); return 1;", "posts r:title w:views"],
+  ["Scout: without the index", SEARCHED, "return Thing::withoutSyncingToSearch(fn () => Tag::first());", "tags"],
+  ["Translatable: a column of the other table", LANGUAGES, "return Thing::first()->name;", "names r:locale,name,thing_id | posts"],
+  ["Translatable: a condition", LANGUAGES, "return Thing::whereTranslation('name', 'x')->count();", "names r:locale,name,thing_id | posts"],
+];
+for (const [title, files, body, expected] of MORE) test(title, () => assert.equal(show(api(body.replaceAll("Thing::", "\\App\\Models\\Thing::"), files)), expected));
+
+const columns = (up: string, files: Record<string, string> = {}, more = "") => Object.fromEntries(project({ "routes/api.php": "Route::get('/x', fn () => 1);", ...files,
+  "database/migrations/2030_01_01_000000_x.php": `return new class extends Migration { ${more} public function up() { ${up} } };` }).tables.filter((t) => !t.inferred).map((t) => [t.name, t.columns.map((c) => c.name).join()]));
+
+test("a migration with names from the settings", () => {
+  const roles = "$names = config('permission.table_names'); $keys = config('permission.column_names'); $teams = config('permission.teams'); $role = $keys['role_pivot_key'] ?? 'role_id'; Schema::create($names['model_has_roles'], function ($t) use ($keys, $role, $teams) { $t->unsignedBigInteger($role); $t->unsignedBigInteger($keys['model_morph_key']); if ($teams) { $t->unsignedBigInteger($keys['team_foreign_key']); } });";
+  assert.equal(columns(roles).model_has_roles, "role_id,model_id");
+  const own = "<?php return ['teams' => true, 'table_names' => ['model_has_roles' => 'held'], 'column_names' => ['role_pivot_key' => 'r', 'model_morph_key' => 'm', 'team_foreign_key' => 'club']];";
+  assert.equal(columns(roles, { "config/permission.php": own }).held, "r,m,club");
+  assert.equal(columns(roles, { "config/permission.php": "<?php return ['models' => []];" }).model_has_roles, "role_id,model_id"); // the rest comes from the package
+  assert.equal(columns("Schema::create($this->table(), fn ($t) => $t->id());", { "config/audit.php": "<?php return ['drivers' => ['database' => ['table' => env('AUDIT', 'audits')]]];" }, "private function table() { return config('audit.drivers.database.table'); }").audits, "id");
+});
+
+test("a migration with helpers for its columns", () => {
+  const own = "private const NAMES = ['one' => 'a', 'two' => 'b']; private function money($t, string $name = 'amount') { $t->integer($name); }";
+  assert.equal(columns("Schema::create('one', function ($t) { $t->id(); $this->money($t); $this->money($t, 'tax'); });", {}, own).one, "id,amount,tax");
+  assert.deepEqual([columns("foreach (self::NAMES as $name => $column) Schema::create($name, function ($t) use ($name, $column) { $t->string($column); if ($name === 'two') { $t->id(); } });", {}, own)].map((t) => [t.one, t.two]), [["a", "b,id"]]);
+  assert.equal(columns("Schema::create('one', fn ($t) => \\App\\Columns::add($t));", { "app/Columns.php": "class Columns { public static function add($table) { $table->id(); $table->timestamps(); } }" }).one, "id,created_at,updated_at");
+});
+
+test("names that lead to themselves end", () => {
+  assert.equal(columns("$driver = $driver ?? DB::getDriverName(); $a = $a[$a]; if ($driver === 'sqlite') { return; } Schema::create($a, fn ($t) => $t->id()); Schema::create('one', fn ($t) => $t->id());").one, "id");
+});

@@ -103,6 +103,11 @@ Found in Krayin, Pterodactyl and OpnForm:
 - A relation that builds on another one, as in `return $this->comments()->where('live', 1)`.
 - A migration that does one thing for SQLite and another for the rest: only the way of the usual database is read now. In Koel
   the columns `id` and `artist_id` were missing from the tables `albums` and `artists`.
+- Migrations that take names from the settings, as in `Schema::create(config('permission.table_names')['roles'], ...)`, and
+  those with a method for some of their columns, as in `$this->money($table)`. In Koel five tables were missing.
+- Two objects of one class, of which either can be meant: what the second one holds was dropped.
+- Scout, and `astrotomic/laravel-translatable` with the columns that a model has in its table of translations.
+- A route whose prefix comes from the settings.
 - `$x instanceof Post` tells what `$x` is: inside the condition, below one that leaves, in `match (true)` and in `? :`. Code
   below a condition that always leaves is no longer followed. A listener that only acts on users, for example, is no longer
   followed into its work for assets.

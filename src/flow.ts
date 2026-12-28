@@ -273,6 +273,9 @@ export class Tracer {
     for (const file of this.project.files) {
       const seen = new Set<Node>();
       for (const node of walk(file.tree)) {
+        if (node.kind === "foreach" && node.source.kind === "propertylookup" && node.source.what.name === "this" && text(node.source.offset) === "listen") { // $listen is read below
+          for (const call of walk(node.body)) if (call.kind === "call" && text(call.what.offset) === "listen") seen.add(call);
+        }
         if (node.kind === "foreach" && node.source.kind === "array" && node.value.kind === "variable") { // foreach (["a", "b"] as $event) Event::listen($event, C::class)
           for (const call of walk(node.body)) if (call.kind === "call" && text(call.what.offset) === "listen") {
             seen.add(call);
@@ -1517,6 +1520,8 @@ export class Tracer {
     this.into({ kind: "offsetlookup", what: list, offset: keys.length === 1 ? { kind: "string", value: keys[0], loc: key.loc } : key, loc: list.loc }, nested ? OTHER : held, scope);
   }
 
+  private several(node: Node, scope: Scope): string[] { return isString(node) ? [node.value] : [...new Set(texts(this.eval(node, scope)))]; }
+
   /** Puts a value where the left side of an assignment, or a loop, says. */
   private into(left: Node, value: Value, scope: Scope): void {
     if (left.kind === "variable" && typeof left.name === "string") scope.vars.set(left.name, value);
@@ -1532,11 +1537,17 @@ export class Tracer {
       this.setStatic(this.staticKey(this.className(left.what, scope), text(left.offset)), value);
     } else if (left.kind === "variable") {
       this.unsure("The name of a variable is chosen while running", scope, left);
+    } else if (left.kind === "offsetlookup" && left.what.kind === "offsetlookup" && left.what.offset && this.several(left.what.offset, scope).length > 1) { // $rows[$late ? "a" : "b"][] = $row
+      for (const key of this.several(left.what.offset, scope)) this.into({ ...left, what: { ...left.what, offset: { kind: "string", value: key, loc: left.loc } } }, value, scope);
     } else if (left.kind === "offsetlookup") { // $lines[] = [...], $data['x'] = ... or $this->data['x']['y'] = ...
       const list = this.eval(left.what, scope), keys = left.offset ? texts(this.eval(left.offset, scope)) : [];
       if (list.is === "other") { this.into(left.what, { is: "array", keys: keys.length ? keys : null, items: new Map(keys.map((k) => [k, value])), each: keys.length ? undefined : value, open: Boolean(left.offset) && !keys.length }, scope); return; }
       if (list.is === "model") { for (const k of keys) list.pending.add(k); return; }
       if (list.is !== "array") return;
+      if (left.what.kind === "offsetlookup" && left.what.offset && !texts(this.eval(left.what.offset, scope)).length) { // $rows[$row->day][] = $row: any of the lists in it
+        this.into(left.what, { is: "array", keys: keys.length ? keys : null, items: new Map(keys.map((k) => [k, value])), each: keys.length ? undefined : value, open: Boolean(left.offset) && !keys.length }, scope);
+        return;
+      }
       if (keys.length) for (const k of keys) { (list.keys ??= []).push(k); list.items.set(k, list.items.has(k) ? either([list.items.get(k)!, value]) : value); }
       else { if (left.offset) list.open = true; else list.list?.push(value); list.each = either([...(list.each ? [list.each] : []), value]); }
     } else if (left.kind === "list" || left.kind === "array") {
@@ -1618,6 +1629,13 @@ export class Tracer {
     const table = this.tables.get(model.table);
     if (!table || table.inferred || table.columns.has(name)) { touch(model.table); return { is: "field", refs: [{ table: model.table, column: name }] }; }
     else if (!["pivot", "exists", "wasRecentlyCreated"].includes(name) && !/_(count|sum|exists|avg)/.test(name)) {
+      const translated = model.relations.get("translations"), theirs = translated && strings(this.project.property(model.klass.name, "translatedAttributes")).includes(name) ? this.led(translated) : undefined;
+      if (theirs) { // $product->name, which the package Translatable takes from the row for this language
+        this.property(owner, "translations", scope, node);
+        this.use(theirs.table, "read", ["locale"]);
+        touch(theirs.table);
+        return { is: "field", refs: [{ table: theirs.table, column: name }] };
+      }
       const message = `$${name} is not a column of ${model.table}, a relation or an accessor`, named = this.named(name), others = named ? [] : this.having(name, model.table);
       const beside = [...this.brings(model).keys()].filter((t) => this.tables.get(t)?.columns.has(name)); // a scope of the model joins it
       if (beside.length) { beside.forEach(touch); return { is: "field", refs: beside.map((table) => ({ table, column: name })) }; }
@@ -3681,7 +3699,17 @@ function alike(a: Value, b: Value): boolean {
 }
 
 const wider = (a: string[] | null, b: string[] | null): string[] | null => (a && b ? [...new Set([...a, ...b])] : null);
-function blend(a: Value, b: Value): Value {
+function blend(a: Value, b: Value, depth = 0): Value {
+  if (a.is === "object" && b.is === "object" && depth < 4) { // new Report(Post::query()) or new Report(User::query()): one object that holds either
+    let props: Map<string, Value> | undefined;
+    for (const [name, value] of b.props) {
+      const held = a.props.get(name);
+      if (held === value || value.is === "other" || (held && (value.is === "text" || value.is === "number") && alike(held, value))) continue;
+      const next = !held || held.is === "other" ? value : alike(held, value) ? blend(held, value, depth + 1) : either([held, value]);
+      if (next !== held) (props ??= new Map(a.props)).set(name, next);
+    }
+    return props ? { ...a, props } : a;
+  }
   if (a.is === "field" && b.is === "field") return merged([a, b]);
   if (a.is === "array" && b.is === "array") return both(a, b);
   if (a.is === "models" && b.is === "models") return { ...a, only: wider(a.only, b.only) };

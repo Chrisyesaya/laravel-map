@@ -14,6 +14,8 @@ const LISTS: [body: string, expected: string][] = [
   ["$all = []; foreach (Post::get() as $p) { array_push($all, $p->user); } return $all[0]->email;", "posts r:user_id | users r:email,id"],
   ["$all = []; foreach (Post::get() as $p) { $all = array_merge($all, $p->comments->all()); } return $all[0]->body;", "comments r:body,post_id | posts"],
   ["$r = []; foreach (Post::all() as $p) { $r[$p->user_id][] = $p; } return $r[1][0]->title;", "posts r:title,user_id"],
+  ["$r = ['a' => [], 'b' => []]; foreach (Post::all() as $p) { $r[$p->user_id][] = $p; } foreach ($r as $k => $ps) foreach ($ps as $p) $p->title; return 1;", "posts r:title,user_id"],
+  ["$r = ['a' => [], 'b' => []]; foreach (Post::all() as $p) { $r[$request->x ? 'a' : 'b'][] = $p; } foreach ($r as $k => $ps) foreach ($ps as $p) $p->title; return 1;", "posts r:title"],
   ["return Post::get()->concat(User::get())->pluck('id');", "posts r:id | users r:id"],
   ["return Post::get()->mapToGroups(fn ($p) => [$p->status => $p])->map(fn ($g) => $g->first()->title);", "posts r:status,title"],
   ["return Post::get()->flatMap(fn ($p) => $p->comments->values())->first()->body;", "comments r:body,post_id | posts"],
@@ -66,6 +68,11 @@ test("a resource sends what is beside parent::toArray(), a whole row, and counte
   assert.equal(told(`return new ${P}(Post::first());`, shapes("['u' => $this->user]")).sent.users, "country_id,email,id,name");
   assert.equal(told(`return new ${P}(Post::first());`, shapes("['n' => $this->whenCounted('comments'), 't' => $this->title]")).one.unsure, 0);
   assert.equal(told("$p = Post::first(); return response()->json(compact('p'));").sent.posts, all);
+});
+
+test("one of two objects of a class keeps what each holds", () => {
+  const files = { "app/Rep.php": "class Rep { public function __construct(private $q) {} public function go() { return $this->q->where('id', 1)->count(); } }" };
+  for (const body of ["$r = $request->a ? new \\App\\Rep(Post::query()) : new \\App\\Rep(User::query()); return $r->go();", "foreach ([new \\App\\Rep(Post::query()), new \\App\\Rep(User::query())] as $r) $r->go(); return 1;"]) assert.equal(told(body, files).tables, "posts r:id | users r:id", body);
 });
 
 test("a relation that builds on another one", () => {
