@@ -546,7 +546,7 @@ export function readRoutes(project: Project): { routes: Route[]; problems: Probl
         const all = single ? [...SINGLE, ...(has("creatable") ? [["GET", "/create", "create"], ["POST", "", "store"]] : []), ...(has("creatable") || has("destroyable") ? [["DELETE", "", "destroy"]] : [])] : RESOURCE;
         for (const [method, uri, call] of all) {
           if ((api && ["create", "edit"].includes(call)) || (only.length && !only.includes(call)) || except.includes(call)) continue;
-          push(method, (has("shallow") && uri.includes("*") ? before + last : base) + uri.replace("*", label(last)), { kind: "method", klass: klass.klass, method: call });
+          push(method, (has("shallow") && uri.includes("*") ? before + last : base) + uri.replaceAll("*", label(last)), { kind: "method", klass: klass.klass, method: call });
         }
       }
       return;

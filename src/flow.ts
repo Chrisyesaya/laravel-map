@@ -1323,6 +1323,10 @@ export class Tracer {
       }
       case "staticlookup": {
         if (text(node.offset) === "class") return either(this.classes(node.what, scope).map((klass): Value => ({ is: "class", klass })));
+        if (!["name", "selfreference", "staticreference", "parentreference"].includes(node.what.kind)) { // $class::TABLE
+          const names = this.classes(node.what, scope);
+          return names.length ? either(names.map((name) => (node.offset.kind === "variable" ? this.statics.get(this.staticKey(name, text(node.offset))) ?? this.initial(name, text(node.offset)) : this.constant(name, text(node.offset))))) : UNKNOWN;
+        }
         const klass = this.className(node.what, scope);
         if (node.offset.kind === "variable") { const held = this.statics.get(this.staticKey(klass, text(node.offset))); if (held) return held; }
         return node.offset.kind === "variable" ? this.initial(klass, text(node.offset)) : this.constant(klass, text(node.offset));
@@ -2421,6 +2425,7 @@ export class Tracer {
         const results = given.map((a, i) => (this.callable(a, scope) ? this.closure(a, scope, [i ? first : OTHER]) : i ? this.eval(a, scope) : first));
         return /^(when|unless|transform|merge)/.test(name) ? either(results.slice(from)) : owner;
       }
+      if (/^(setStatusCode|status|header|headers|withHeaders|cookie|withCookie|withoutCookie|setEncodingOptions|setCache|setEtag|setMaxAge|setPublic|setPrivate|setLastModified)$/.test(name)) { given.forEach((a) => this.eval(a, scope)); return owner; } // of the answer that response() made
       return this.each(owner.inner, (inner) => this.on(inner, name, node, scope));
     }
     if (owner.is === "object" && owner.klass === "Illuminate\\Routing\\Route") {
@@ -2769,6 +2774,7 @@ export class Tracer {
         if (!target) { this.unsure(`The relation ${part} can lead to several tables`, scope, node); break; }
         prefix += `${part}.`;
         const shape = i === parts.length - 1 ? shaped.get(path) : undefined, inner = this.begin(target);
+        if (shape && relation.pivot) Object.assign(inner, { relation, pivotOf: owner }); // the function can ask for columns of the table in between
         if (shape && !done.has(prefix)) { this.call1(shape, [inner]); this.settle(inner); }
         const last = i === parts.length - 1 && columns ? columns.split(",") : inner.only ?? null;
         if (!done.has(prefix)) {
@@ -2923,6 +2929,7 @@ export class Tracer {
       for (const [one1, values] of wanted) { const found = this.scoped(model, one1); if (found) this.run(found, one(model), [query, ...values]); else this.unsure(`${one1} is not a scope of ${model.klass.short}`, scope, node); }
       return query;
     }
+    if (name === "withPivot" && query.relation?.pivot) return query; // these count when $tag->pivot is used
     if (query.relation?.pivot && /^((or)?wherePivot(In|NotIn|Between|NotBetween|Null|NotNull)?|orderByPivot(Desc)?|withPivotValue)$/.test(name)) {
       const pivot = query.extra.get(query.relation.pivot) ?? new Set<string>();
       query.extra.set(query.relation.pivot, pivot);
@@ -3384,7 +3391,7 @@ export class Tracer {
       for (const [x, y] of found.joins) joins.push([refs([x])[0], refs([y])[0]]);
       if (found.missing) this.unsure("The table in this SQL is chosen while running", scope, node);
     }
-    if (!usage.size) { if (!/^\s*((set|begin|commit|rollback|pragma|use|grant|revoke|flush|show|kill|(create|alter|drop)\s+(user|role|database|schema))\b|select\s+(1|version\(\)|now\(\)|pg_(try_)?advisory\w+\([^()]*\)|(get|release)_lock\([^()]*\)|last_insert_id\(\))(\s+as\s+\w+)?\s*;?\s*$)/i.test(all[0])) this.unsure(holes ? "The table in this SQL is chosen while running" : "SQL without a table that can be recognized", scope, node); return OTHER; }
+    if (!usage.size) { if (!/^\s*((set|begin|commit|rollback|pragma|use|grant|revoke|flush|show|kill|(create|alter|drop)\s+(user|role|database|schema))\b|select\s+(1|version\(\)|now\(\)|pg_(try_)?advisory\w+\((?!.*\bfrom\b).*|(get|release)_lock\([^()]*\)|last_insert_id\(\))(\s+as\s+\w+)?\s*;?\s*$)/i.test(all[0])) this.unsure(holes ? "The table in this SQL is chosen while running" : "SQL without a table that can be recognized", scope, node); return OTHER; }
     const tables = [...usage.values()], parts = tables.map((t) => ({ table: t.table, reads: this.use(t.table, "read", t.reads, t.action), writes: this.use(t.table, "write", t.writes, t.action) }));
     const main = Math.max(0, tables.findIndex((t) => t.action !== "read")), [first] = parts.splice(main, 1);
     const kind = tables[main].action, others = parts.length;
