@@ -1809,6 +1809,12 @@ export class Tracer {
   }
 
   private staticOn(klass: string, node: Node, scope: Scope): Value {
+    const { offset } = node.what, chosen = offset.kind === "variable" ? offset : offset.kind === "encapsedpart" ? offset.expression : offset.kind === "literal" ? offset.value : null; // Post::$name() and Post::{$name}()
+    if (chosen) {
+      const names = texts(this.eval(chosen, scope));
+      if (names.length) return either(names.map((n) => this.staticOn(klass, { ...node, what: { ...node.what, offset: { ...offset, kind: "identifier", name: n } } }, scope)));
+      if (this.models.has(klass)) { this.unsure(`The method of ${short(klass)} is chosen while running`, scope, node); return OTHER; }
+    }
     const name = text(node.what.offset), last = short(klass), given = args(node);
     const model = this.models.get(klass);
     if (["parentreference"].includes(node.what.what.kind)) {
@@ -2362,6 +2368,7 @@ export class Tracer {
       case "getKeyName": return { is: "text", value: model.key };
       case "getQualifiedKeyName": return { is: "text", value: `${model.table}.${model.key}` };
       case "getMorphClass": return { is: "text", value: snake(model.klass.short) }; // stands for the name, which often becomes part of an alias
+      case "getRelationValue": return either(this.words(given[0], scope).map((k) => this.property(owner, k, scope, node)));
       case "getAttribute": case "getOriginal": case "only": { const refs = given.flatMap((a) => this.words(a, scope)).map((k) => this.property(owner, k, scope, node)); return merged(refs); }
       case "newInstance": { const first = given[0] && this.eval(given[0], scope); return { ...one(model), pending: new Set(first?.is === "array" ? first.keys ?? [] : []), bound: "new" }; }
       case "replicate": return { ...owner, bound: "new", pending: new Set([...(this.tables.get(model.table)?.columns.keys() ?? [])].filter((c) => c !== model.key)) };
@@ -2529,6 +2536,33 @@ export class Tracer {
   }
 
   /** A query inside another one: its tables belong to the outer one as well. */
+  /** What stands behind FROM or JOIN as SQL: "posts p" as a name, and "(select ...) t" or "posts p, users u" as a query of its own. */
+  private rawTable(text: string, connection: string): string | Query | null {
+    const plain = /^\s*([\w.$[\]"`]+)(?:\s+(?:as\s+)?(?!(?:use|force|ignore|with)\b)([\w"`]+))?(?:\s+(?:(?:use|force|ignore)\s+(?:index|key)|with\s*\().*)?\s*$/i.exec(text);
+    if (plain) return plain[2] ? `${plain[1]} as ${plain[2].replace(/["`]/g, "")}` : plain[1];
+    const found = readSql(`select * from ${text}`), names = new Map(found.tables.map((t) => [t.id, this.tables.known(t.name, connection, t.place).name]));
+    if (!found.tables.length || found.missing) return null;
+    const [first, ...rest] = found.tables, result = fresh(names.get(first.id)!, null, connection);
+    for (const c of first.reads) result.reads.add(c);
+    for (const t of rest) result.extra.set(names.get(t.id)!, new Set(t.reads));
+    result.named = new Map([...found.fields].map(([k, refs]) => [k, refs.map((ref) => ({ table: names.get(ref.table) ?? ref.table, column: ref.column }))]));
+    return result;
+  }
+  /** FROM or JOIN with a table that is written as SQL. */
+  private rawSource(query: Query, sql: Node, scope: Scope, node: Node): void {
+    const parts = (text: string): string[] => (text.includes("(") ? [text] : text.split(",")); // FROM posts p, users u
+    for (const text of texts(this.eval(sql, scope), true).flatMap(parts)) {
+      const made = this.rawTable(text, query.connection), label = /\)\s*(?:as\s+)?["`[]?(\w+)["`\]]?\s*$/i.exec(text)?.[1];
+      if (made === null) { this.unsure("The table in this SQL is chosen while running", scope, node); continue; }
+      if (typeof made === "string") { const table = this.table(query, made); if (!query.table) query.table = table; else if (table !== query.table) { if (!query.extra.has(table)) query.extra.set(table, new Set()); query.inner.delete(table); } continue; }
+      if (query.table) { this.absorb(query, made, scope, node); if (label) (query.results ??= new Map()).set(label, new Map(made.named)); continue; }
+      Object.assign(query, { table: made.table, names: new Map([...(query.names ?? []), ...(label ? [[label, made.table!] as const] : [])]), named: new Map(made.named) });
+      for (const c of made.reads) query.reads.add(c);
+      for (const [k, v] of made.extra) query.extra.set(k, v);
+    }
+    if (!texts(this.eval(sql, scope), true).length) this.unsure("The name of the table is chosen while running", scope, node);
+  }
+
   private absorb(query: Query, held: Value, scope: Scope, node: Node): void {
     if (held.is === "either") { held.options.forEach((o) => this.absorb(query, o, scope, node)); return; }
     let inner: Query;
@@ -2697,12 +2731,14 @@ export class Tracer {
       return query;
     }
     if (/^(left|right|cross)?[jJ]oin$/.test(name)) {
-      const names = this.words(given[0], scope);
+      const names = this.isRaw(given[0]) ? [] : this.words(given[0], scope);
+      if (this.isRaw(given[0])) this.rawSource(query, given[0], scope, node);
       for (const written of names) { const table = this.table(query, written); if (!query.extra.has(table)) query.extra.set(table, new Set()); query.inner.delete(table); }
-      if (!names.length) this.unsure("A join uses a table that is not written out", scope, node);
+      if (!names.length && !this.isRaw(given[0])) this.unsure("A join uses a table that is not written out", scope, node);
       for (const a of given.slice(1)) if (this.callable(a, scope)) this.closure(a, scope, [query]); else this.words(a, scope).filter((c) => /\w/.test(c) && !/^(inner|left|right|cross)$/.test(c)).forEach((c) => this.column(query, c));
       return query;
     }
+    if (name === "fromRaw" || (name === "from" && this.isRaw(given[0]))) { query.table = null; this.rawSource(query, given[0], scope, node); return query; }
     if (/^(left|right|cross)?[jJ]oin(Sub|Lateral)$|^leftJoinLateral$/.test(name) || name === "fromSub" || (name === "from" && !this.words(given[0], scope).length)) {
       const held = this.callable(given[0], scope) ?? this.eval(given[0], scope), [label] = given[1] ? this.words(given[1], scope) : [], from = /^from/.test(name);
       for (const one of held.is === "either" ? held.options : [held]) {
@@ -2982,6 +3018,7 @@ export class Tracer {
     }
     if (name === "table") {
       const held = this.callable(given[0], scope) ?? this.eval(given[0], scope), names = texts(held);
+      if (this.isRaw(given[0])) { const query = fresh(null, null, connection); this.rawSource(query, given[0], scope, node); return query; }
       if (["function", "method", "query"].includes(held.is)) { const query = fresh(null, null, connection); this.query(query, "from", node, scope); return query; }
       const all: Value[] = names.map((written) => { const query = fresh(null, null, connection); query.table = this.table(query, isString(given[1]) ? `${written} as ${given[1].value}` : written); return query; });
       if (!names.length || (held.is === "either" && held.options.some((o) => o.is === "other" || (o.is === "text" && o.value.includes(HOLE))))) all.push(fresh(null, null, connection));
