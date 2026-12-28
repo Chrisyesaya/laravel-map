@@ -199,7 +199,8 @@ export class Project {
     this.lines.set(name, result);
     return result;
   }
-  /** Asked for again and again, and the same every time: all classes are known once the constructor is done. */
+  /** Asked for again and again, and the same every time: all classes with a name are known once the constructor is done,
+   * and nobody asks for one without a name before unnamed() has added it. */
   private lines = new Map<string, readonly Klass[]>();
 
   is(name: string, short: string): boolean {
