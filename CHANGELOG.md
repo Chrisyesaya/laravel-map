@@ -20,6 +20,10 @@ Found in hi.events, Lychee, Coolify and Laravel.io:
 - Columns of a new row that come from `$attributes`, `HasUuids` or `HasUlids`.
 - The table between two others: columns given to `sync()`, `attach()` and `toggle()`, `$tag->pivot->rank`, and the row that
   `create()`, `save()` and `updateOrCreate()` add there.
+- A list that is spread into another, as in `create([...$request->validated(), 'user_id' => 1])`: its columns were left out.
+- Other columns that `setTitleAttribute()` or the setter of `title(): Attribute` sets, and columns that its getter uses.
+- `firstOrNew()`, `findOrNew()` and `make()` on a relation, parts of a JSON column as in `'options->theme'`, `ofMany()`,
+  `Arr::only()` and `array_fill_keys()`.
 - Names of tables are now made from models by the rules of Laravel itself. `Configs`, `SongAnalysis` and `Media` led to
   tables that do not exist, such as `configses`, in all 439 APIs of Lychee.
 - `a IS DISTINCT FROM b` in SQL: the column after it was shown as a table.

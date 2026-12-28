@@ -21,6 +21,11 @@ const hooked = of("protected $guarded = []; protected static function booted() {
 
 const pivot = { "database/migrations/2024_03_01_000000_p.php": `<?php\nuse Illuminate\\Database\\Schema\\Blueprint; use Illuminate\\Support\\Facades\\Schema;\nreturn new class extends Illuminate\\Database\\Migrations\\Migration { public function up(): void { Schema::table('post_tag', function (Blueprint $t) { $t->boolean('required'); $t->integer('rank'); $t->integer('extra'); }); } };`,
  "app/Models/Post.php": "use Illuminate\\Database\\Eloquent\\Model; class Post extends Model { public function tags() { return $this->belongsToMany(Tag::class)->withPivot('required', 'rank'); } }" };
+const P = (b: string) => ({ "app/Models/Post.php": `use Illuminate\\Database\\Eloquent\\Model; use Illuminate\\Database\\Eloquent\\Casts\\Attribute; class Post extends Model { protected $guarded = []; ${b} }` });
+const setter = P("public function setTitleAttribute($v) { $this->attributes['title'] = $v; $this->attributes['status'] = strtolower($v); }");
+const both = P("protected function title(): Attribute { return Attribute::make(get: fn ($v, array $a) => $a['body'], set: fn ($v) => ['title' => $v, 'status' => strtolower($v)]); }");
+const virtual = P("protected function full(): Attribute { return new Attribute(get: fn ($v, $a) => $a['title'], set: function ($v) { return ['title' => $v, 'body' => 1]; }); }");
+const plain = P("protected function title(): Attribute { return Attribute::set(fn ($v) => strtolower($v)); }");
 const cases: [name: string, body: string, expected: string, files?: Record<string, string>, members?: string][] = [
   ["a repository that makes its model from the name of a class", "return (new PostRepo)->live([1]);", "comments r:body,post_id | posts r:id,status", repo],
   ["a new row in such a repository", "return (new PostRepo)->create(['title' => 1]);", "posts w:title", repo],
@@ -87,6 +92,38 @@ const cases: [name: string, body: string, expected: string, files?: Record<strin
   ["$tag->pivot that is saved", "$t = Post::find(1)->tags()->first(); $t->pivot->rank = 3; $t->pivot->save(); $t->pivot->update(['required' => 1]); return 1;", "post_tag r:post_id,tag_id w:rank,required | posts r:id | tags r:id", pivot],
   ["save() of a new row on both sides", "Post::find(1)->tags()->save(new Tag(['name' => 1]), ['rank' => 1]); return 1;", "post_tag w:post_id,rank,tag_id | posts r:id | tags w:name", pivot],
   ["create() of a new row on both sides", "Post::find(1)->tags()->create(['name' => 1], ['rank' => 1]); return 1;", "post_tag w:post_id,rank,tag_id | posts r:id | tags w:name", pivot],
+  // -- values from other lists, rows that are not saved yet, setters and getters
+  ["firstOrNew() on a relation", "$c = User::find(1)->comments2()->firstOrNew(['post_id' => 1], ['body' => 2]); $c->save(); return 1;", "comments r:id,post_id,user_id w:body,post_id,user_id | users r:id", { "app/Models/User.php": "use Illuminate\\Database\\Eloquent\\Model; class User extends Model { public function comments2() { return $this->hasMany(Comment::class); } }" }],
+  ["make() on a relation", "$c = Post::find(1)->comments()->make(['body' => 1]); $c->save(); return 1;", "comments w:body,post_id | posts r:id"],
+  ["make() on a relation of any kind", "$c = Post::find(1)->images()->make(['url' => 1]); $c->save(); return 1;", "images w:imageable_id,imageable_type,url | posts r:id"],
+  ["make() on the model", "$c = Comment::make(['body' => 1]); $c->save(); return 1;", "comments w:body"],
+  ["findOrNew() on a relation", "$c = Post::find(1)->comments()->findOrNew(3); $c->body = 1; $c->save(); return 1;", "comments r:id,post_id w:body,post_id | posts r:id"],
+  ["push() with loaded relations", "$p = Post::with('comments')->find(1); $p->comments[0]->body = 'x'; $p->push(); return 1;", "comments r:post_id | posts r:id | ?"],
+  ["a list spread into another, from only()", "Comment::create([...$request->only('body'), 'user_id' => 1]); return 1;", "comments w:body,user_id"],
+  ["array_fill_keys()", "Post::create(array_fill_keys(['title', 'status'], 1)); return 1;", "posts w:status,title"],
+  ["Arr::only()", "Post::create(Arr::only($request->all(), ['title', 'status'])); return 1;", "posts w:status,title"],
+  ["Arr::except()", "Post::create(Arr::except(['title' => 1, 'status' => 2], ['status'])); return 1;", "posts w:title"],
+  ["a list spread into another, from validate()", "$d = $request->validate(['body' => 'required']); Comment::create([...$d, 'user_id' => 1]); return 1;", "comments w:body,user_id"],
+  ["a list of names spread into another", "foreach ([...['posts', 'tags'], 'logs'] as $x) { DB::table($x)->count(); } return 1;", "logs | posts | tags"],
+  ["something unknown spread into a list", "Comment::create([...$request->x, 'user_id' => 1]); return 1;", "comments w:user_id | ?"],
+  ["rows spread into a list", "foreach ([...Post::all(), new Post] as $p) { $p->title; } return 1;", "posts r:title"],
+  ["makeMany()", "Post::find(1)->comments()->makeMany([['body' => 1]])->each->save(); return 1;", "comments w:body,post_id | posts r:id"],
+  ["array_intersect_key() and array_flip()", "Comment::create(array_intersect_key($request->all(), array_flip(['body', 'user_id']))); return 1;", "comments w:body,user_id"],
+  ["make() of the model itself", "$c = Tag::make('x'); return 1;", "tags w:name", { "app/Models/Tag.php": "use Illuminate\\Database\\Eloquent\\Model; class Tag extends Model { public static function make($n) { return static::create(['name' => $n]); } }" }],
+  ["a setter that also sets another column, with create()", "Post::create(['title' => 1]); return 1;", "posts w:status,title", setter],
+  ["the same with save()", "$p = new Post; $p->title = 1; $p->save(); return 1;", "posts w:status,title", setter],
+  ["the same with update()", "Post::find(1)->update(['title' => 1]); return 1;", "posts r:id w:status,title", setter],
+  ["a query does not run setters", "Post::where('id', 1)->update(['title' => 1]); return 1;", "posts r:id w:title", setter],
+  ["the getter of an Attribute that uses another column", "return Post::find(1)->title;", "posts r:body,id,title", both],
+  ["the setter of an Attribute that sets two columns", "Post::create(['title' => 1]); return 1;", "posts w:status,title", both],
+  ["the same with save()", "$p = Post::find(1); $p->title = 1; $p->save(); return 1;", "posts r:id w:status,title", both],
+  ["a name that is no column, but sets some", "$p = Post::find(1); $p->full = 1; $p->save(); return 1;", "posts r:id w:body,title", virtual],
+  ["the same with create()", "Post::create(['full' => 1]); return 1;", "posts w:body,title", virtual],
+  ["Attribute::set()", "Post::create(['title' => 1]); return 1;", "posts w:title", plain],
+  ["setFullAttribute() for a name that is no column", "$p = Post::find(1); $p->full = 1; $p->save(); return 1;", "posts r:id w:title", P("public function setFullAttribute($v) { $this->title = $v; }")],
+  ["a part of a JSON column, and a column with its table", "Post::where('id', 1)->update(['body->x' => 1]); Post::find(2)->update(['posts.title' => 1]); return 1;", "posts r:id w:body"],
+  ["ofMany() with columns and a condition", "return Post::first()->last;", "comments r:body,id,post_id,user_id | posts", P("public function last() { return $this->hasOne(Comment::class)->ofMany(['body' => 'max', 'id' => 'max'], fn ($q) => $q->where('user_id', 1)); }")],
+  ["latestOfMany() by a column", "return Post::first()->last;", "comments r:body,post_id | posts", P("public function last() { return $this->hasOne(Comment::class)->latestOfMany('body'); }")],
 ];
 for (const [name, body, expected, files, members] of cases) test(name, () => assert.equal(show(api(body, files, members)), expected));
 
