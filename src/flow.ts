@@ -505,7 +505,12 @@ export class Tracer {
     return known;
   }
   private masks = new Map<string, string>();
-  private at(step: Omit<Step, "file" | "line">, scope: Scope, node: Node): Step { return this.step(step, scope.file, node.loc?.start.line ?? 0); }
+  private at(step: Omit<Step, "file" | "line">, scope: Scope, node: Node): Step {
+    // What a package does is shown where the project calls it.
+    return scope.file.described && this.entry ? this.step(step, this.entry.file, this.entry.line) : this.step(step, scope.file, node.loc?.start.line ?? 0);
+  }
+  /** Where the code of the project went into a package that is described in packages.ts. */
+  private entry: { file: File; line: number } | null = null;
   private unsure(message: string, scope: Scope, node: Node): void { this.at({ kind: "unsure", text: message }, scope, node); }
   private remark(message: string, scope: Scope, node: Node): void { this.at({ kind: "note", text: message }, scope, node); }
 
@@ -576,7 +581,7 @@ export class Tracer {
 
   /** Whether all code of a class is in the project, so that a method that is not found does not exist. */
   private whole(klass: Klass): boolean {
-    return this.project.ancestry(klass.name).every((k) => (!k.parent || this.project.classes.has(k.parent)) && [k, ...this.project.traits(k)].every((t) => t.traits.every((name) => this.project.classes.has(name))));
+    return this.project.ancestry(klass.name).every((k) => !k.file.described && (!k.parent || this.project.classes.has(k.parent)) && [k, ...this.project.traits(k)].every((t) => t.traits.every((name) => this.project.classes.has(name))));
   }
 
   /** Other tables with a column of this name. When there is one, it may have been joined in a way that was not seen. */
@@ -606,7 +611,7 @@ export class Tracer {
    * but the ready-made login and password methods do. */
   private foreign(klass: Klass): boolean {
     const known = (name: string) => this.project.classes.has(name) || (/^Illuminate\\/.test(name) && !/^Illuminate\\Foundation\\Auth\\(?!User$|Access\\)/.test(name));
-    return this.project.ancestry(klass.name).some((k) => (k.parent && !known(k.parent)) || [k, ...this.project.traits(k)].some((t) => t.traits.some((name) => !known(name))));
+    return this.project.ancestry(klass.name).some((k) => k.file.described || (k.parent && !known(k.parent)) || [k, ...this.project.traits(k)].some((t) => t.traits.some((name) => !known(name))));
   }
 
   /** The methods whose name fits one of these texts and that lead to a table. Null when nothing is known about the name. */
@@ -732,6 +737,8 @@ export class Tracer {
     const model = this.models.get(klass);
     if (model) return { ...one(model), bound: "new" };
     const real = this.contextual.get(`${by}|${klass}`) ?? this.bindings.get(klass) ?? this.onlyImplementation(klass) ?? klass;
+    const bound = this.models.get(real);
+    if (bound) return { ...one(bound), bound: "new" };
     const props = new Map<string, Value>(), self: Value = { is: "object", klass: real, props };
     const constructor = this.project.method(real, "__construct");
     if (constructor) {
@@ -1777,7 +1784,7 @@ export class Tracer {
     const model = this.models.get(klass);
     if (["parentreference"].includes(node.what.what.kind)) {
       const found = scope.klass?.parent ? this.project.method(scope.klass.parent, name) : null;
-      if (found) return this.run(found, scope.self, given.map((a) => this.eval(a, scope)));
+      if (found) return this.entering(found, scope, node, () => this.run(found, scope.self, given.map((a) => this.eval(a, scope))));
       return this.above(name, node, scope);
     }
     if (model) {
@@ -1785,6 +1792,7 @@ export class Tracer {
       const asked = scope.self?.is === "class" && /reference$/.test(node.what.what.kind) && this.project.ancestry(scope.self.klass).some((k) => k.name === klass) ? scope.self.klass : klass;
       if (own?.node.isStatic || (own && scope.self?.is === "model" && scope.self.model === model)) return this.inline(own, own.node.isStatic ? { is: "class", klass: asked } : scope.self, given, scope, node);
       if (name === "observe") return OTHER;
+      if (name === "modelClass" && !own) return { is: "class", klass }; // of a proxy of Concord
       if (/^(withoutEvents|unguarded|withoutTouching|withoutTimestamps|withoutBroadcasting)$/.test(name)) return this.closure(given[0], scope, []);
       return this.query(this.begin(model), name, node, scope);
     }
@@ -1946,6 +1954,18 @@ export class Tracer {
   private alike = new Map<string, Step>();
   private kept = new WeakMap<Step, number>();
 
+  /** What __call() hands every call on to, as in return $this->model->{$method}(...$arguments). The call is then read as if
+   * it was written there, so that join("a", "a.id", "=", "b.id") keeps its places. */
+  private handsOn(magic: Node): Node | null {
+    const [name, list] = magic.arguments.map((p: Node) => text(p.name)), body = magic.body.children, call = body.length === 1 && body[0].kind === "return" ? body[0].expr : null;
+    const is = (n: Node, wanted: string): boolean => (n?.kind === "encapsedpart" ? is(n.expression, wanted) : n?.kind === "variable" && n.name === wanted);
+    if (call?.kind !== "call") return null;
+    const given = call.arguments;
+    if (call.what.kind === "propertylookup" && is(call.what.offset, name) && given.length === 1 && given[0].kind === "variadic" && is(given[0].what, list)) return call.what.what;
+    if (call.what.kind === "name" && text(call.what) === "call_user_func_array" && given[0]?.kind === "array" && given[0].items.length === 2 && is(given[0].items[1].value, name) && is(given[1], list)) return given[0].items[0].value;
+    return null;
+  }
+
   /** Whether a method says nothing about the object it is called on, so that it does the same for every one. */
   private alone(node: Node): boolean {
     let known = this.lonely.get(node);
@@ -1955,9 +1975,18 @@ export class Tracer {
   private lonely = new WeakMap<object, boolean>();
 
   private follow(found: { owner: Klass; node: Node }, self: Value | null, values: Value[], scope: Scope, node: Node): Value {
+    return this.entering(found, scope, node, () => this.followed(found, self, values, scope, node));
+  }
+  private entering(found: { owner: Klass }, scope: Scope, node: Node, work: () => Value): Value {
+    if (!found.owner.file.described || scope.file.described) return work();
+    const { entry } = this;
+    this.entry = { file: scope.file, line: node.loc?.start.line ?? 0 };
+    try { return work(); } finally { this.entry = entry; }
+  }
+  private followed(found: { owner: Klass; node: Node }, self: Value | null, values: Value[], scope: Scope, node: Node): Value {
     let result: Value = OTHER, steps: Step[];
     const alone = self !== null && self.is !== "query" && this.alone(found.node), print = () => [alone ? `of ${"klass" in self ? self.klass : self.is === "model" ? self.model.klass.name : self.is}` : fingerprint(self ?? NOTHING), ...values.map((v) => fingerprint(v))], before = this.remember ? print() : [null];
-    const key = before.includes(null) ? null : digest(`${found.owner.name || found.owner.file.path}::${text(found.node.name)}:${found.node.loc.start.line} ${this.sending} ${this.acting} ${this.state} ${before.join("\u0002")}`), again = this.calls >= CALLS ? this.latest.get(found.node) : undefined;
+    const key = before.includes(null) ? null : digest(`${found.owner.name || found.owner.file.path}::${text(found.node.name)}:${found.node.loc.start.line} ${found.owner.file.described && this.entry ? `${this.entry.file.path}:${this.entry.line}` : ""} ${this.sending} ${this.acting} ${this.state} ${before.join("\u0002")}`), again = this.calls >= CALLS ? this.latest.get(found.node) : undefined;
     const known = (key === null ? undefined : this.memory.get(key)) ?? again;
     if (known && known === again) { this.short = true; this.cut = -1; }
     if (known) {
@@ -2111,6 +2140,8 @@ export class Tracer {
         return name === "pipe" ? result : owner;
       }
       const klass = this.project.classes.get(owner.klass), magic = this.project.method(owner.klass, "__call");
+      const on = magic && this.handsOn(magic.node);
+      if (on) { const inner = new Scope(magic.owner.file, magic.owner, owner); return this.each(this.eval(on, inner), (one) => this.on(one, name, node, scope)); }
       if (magic) return this.follow(magic, owner, [{ is: "text", value: name }, { is: "array", keys: null, items: new Map(), list: given.map((a) => this.callable(a, scope) ?? this.eval(a, scope)) }], scope, node);
       given.forEach((a) => { if (this.callable(a, scope)) this.closure(a, scope, []); else this.handed(this.eval(a, scope), `${name}()`, scope, node); });
       const abstract = klass && (klass.node.kind === "interface" || klass.node.isAbstract), declared = abstract && this.declares(klass, name);
@@ -2146,7 +2177,7 @@ export class Tracer {
         for (const k of found?.keys ?? []) this.use(owner.model.table, "read", [k]);
         for (const one of kinds) {
           const target = this.classesOf(this.eval(one?.key ?? one?.value, scope)).map((c) => this.models.get(c)).find(Boolean);
-          if (target) { this.data("read", target.table, `Load ${relation}`, [target.key], [], scope, node); if (one.key) this.eager(target, this.names(one.value), new Loaded(), scope, node, this.shapes([one.value], scope)); }
+          if (target) { this.data("read", target.table, `Load ${relation}`, [target.key], [], scope, node); if (one.key) this.eager(target, this.names(one.value, scope), new Loaded(), scope, node, this.shapes([one.value], scope)); }
         }
         if (!kinds.length) this.unsure(`The relation ${relation ?? ""} can lead to several tables`, scope, node);
         return owner;
@@ -2154,7 +2185,7 @@ export class Tracer {
       const lists = owner.is === "models" ? this.listOf(owner.model) : null, own = lists ? this.project.method(lists, name) : null; // a collection of the project
       if (own) return this.inline(own, owner, node.arguments, scope, node);
       if (name === "mapInto") { const made = this.classesOf(this.eval(given[0], scope)).map((k) => (this.project.is(k, "JsonResource") ? this.resource(k, item, scope, node) : this.project.classes.has(k) ? this.make(k, [item]) : OTHER)); if (made.length) return { is: "array", keys: null, items: new Map(), each: either(made) }; }
-      if (name === "load" && owner.is === "models") { this.eager(owner.model, given.flatMap((a) => this.names(a)), owner.loaded, scope, node, this.shapes(given, scope)); return owner; }
+      if (name === "load" && owner.is === "models") { this.eager(owner.model, given.flatMap((a) => this.names(a, scope)), owner.loaded, scope, node, this.shapes(given, scope)); return owner; }
       let mapped: Value = OTHER;
       const steps = this.inside(() => { for (const a of given) { const held = this.callable(a, scope) ?? this.eval(a, scope); if (["function", "method", "object"].includes(held.is)) mapped = this.invoke(held, name === "reduce" ? [OTHER, item] : name === "pipe" || name === "tap" || name === "when" ? [owner] : [item], scope, node); } });
       if (steps.length) this.at({ kind: "loop", text: `for each of ${source(node.what.what)}`, steps }, scope, node);
@@ -2237,7 +2268,7 @@ export class Tracer {
       case "can": case "cannot": case "cant": this.authorize(given, scope, node); return OTHER;
       case "canAny": for (const one of given[0]?.kind === "array" ? given[0].items : []) this.authorize([one.value, given[1]], scope, node); return OTHER;
       case "load": case "loadMissing": case "loadCount":
-        this.eager(model, given.flatMap((a) => this.names(a)), owner.loaded, scope, node, this.shapes(given, scope));
+        this.eager(model, given.flatMap((a) => this.names(a, scope)), owner.loaded, scope, node, this.shapes(given, scope));
         return owner;
       case "fill": case "forceFill": case "setAttribute":
         if (name === "setAttribute" && isString(given[0])) owner.pending.add(given[0].value); else for (const k of keys(values[0]) ?? []) owner.pending.add(k);
@@ -2276,7 +2307,7 @@ export class Tracer {
       case "touch": this.data("update", model.table, `Set the time of the last change`, [model.key], ["updated_at"], scope, node); return owner;
       case "refresh": case "fresh":
         this.data("read", model.table, `Read the ${named} again`, [model.key], [], scope, node);
-        if (given.length) this.eager(model, given.flatMap((a) => this.names(a)), owner.loaded, scope, node, this.shapes(given, scope));
+        if (given.length) this.eager(model, given.flatMap((a) => this.names(a, scope)), owner.loaded, scope, node, this.shapes(given, scope));
         return owner;
       case "getConnection": return { is: "connection", name: model.connection };
       case "hasVerifiedEmail": this.property(owner, "email_verified_at", scope, node); return OTHER;
@@ -2331,16 +2362,29 @@ export class Tracer {
     if (open) this.unsure(`${allowed.length ? "More columns" : "The columns"} are chosen while running${model.fillable.length ? `; at most ${model.fillable.join(", ")}` : ""}`, scope, node);
   }
 
-  private names(node: Node): string[] {
+  private names(node: Node, scope: Scope): string[] {
     if (isString(node)) return [node.value];
-    if (node?.kind !== "array") return [];
-    return node.items.flatMap((i: Node) => (isString(i?.key) ? [i.key.value] : isString(i?.value) ? [i.value.value] : []));
+    if (node?.kind === "array") return node.items.flatMap((i: Node) => (isString(i?.key) ? [i.key.value] : i?.value ? this.names(i.value.kind === "variadic" ? i.value.what : i.value, scope) : []));
+    if (!node || this.callable(node, scope)) return [];
+    let held: Value = OTHER;
+    this.inside(() => { held = this.eval(node, scope); }); // what it does itself is noted where it is read as a value
+    const found = (value: Value): string[] => {
+      if (value.is === "either") return value.options.flatMap(found);
+      if (value.is === "array") { if (value.open || (value.each && !value.list?.length && !value.keys?.length)) open = true; return [...(value.keys ?? []), ...(value.list ?? []).flatMap(found)]; }
+      if (value.is !== "text" && !(value.is === "other" && value.nothing) || (value.is === "text" && value.value.includes(HOLE))) open = true;
+      return value.is === "text" && !value.value.includes(HOLE) ? [value.value] : [];
+    };
+    let open = false;
+    const names = found(held);
+    if (open) this.unsure(`${names.length ? "More relations" : "The relations"} are chosen while running, in ${source(node)}`, scope, node);
+    return names;
   }
 
   private shapes(given: Node[], scope: Scope): Query["shaped"] {
     const result: Query["shaped"] = new Map();
     for (const item of given.flatMap((a) => (a?.kind === "array" ? a.items : []))) if (isString(item?.key) && ["closure", "arrowfunc"].includes(item.value.kind)) result.set(item.key.value, { is: "function", node: item.value, scope });
     if (isString(given[0]) && ["closure", "arrowfunc"].includes(given[1]?.kind)) result.set(given[0].value, { is: "function", node: given[1], scope });
+    for (const a of given) if (a?.kind === "variable") { const held = this.eval(a, scope); if (held.is === "array") for (const [k, v] of held.items) if (v.is === "function") result.set(k, v); }
     return result;
   }
 
@@ -2563,10 +2607,10 @@ export class Tracer {
       return query;
     }
     if (name === "whereKey") { query.reads.add(model?.key ?? "id"); return query; }
-    if (name === "with" || name === "withOnly") { query.with.push(...given.flatMap((a) => this.names(a))); for (const [k, v] of this.shapes(given, scope)) query.shaped.set(k, v); return query; }
+    if (name === "with" || name === "withOnly") { query.with.push(...given.flatMap((a) => this.names(a, scope))); for (const [k, v] of this.shapes(given, scope)) query.shaped.set(k, v); return query; }
     if (["withCount", "withSum", "withExists", "withAvg", "withMax", "withMin"].includes(name)) {
       const shapes = this.shapes(given, scope);
-      for (const n of (name === "withCount" ? given : given.slice(0, 1)).flatMap((a) => this.names(a))) {
+      for (const n of (name === "withCount" ? given : given.slice(0, 1)).flatMap((a) => this.names(a, scope))) {
         const r = model?.relations.get(n.split(" ")[0]), t = r && this.models.get(r.model), shape = shapes.get(n);
         if (!r || !t) { this.unsure(`${n} is not a relation that can be followed`, scope, node); continue; }
         const inner = this.begin(t);
@@ -2578,19 +2622,22 @@ export class Tracer {
       return query;
     }
     if (/^(or)?[wW]here(Has|DoesntHave)$|^(or)?([hH]as|[dD]oesntHave)$|^(or)?[wW]hereRelation$|^withWhereHas$/.test(name)) {
-      let owner = model ?? undefined;
-      for (const part of isString(given[0]) ? given[0].value.split(".") : []) {
-        const relation = owner?.relations.get(part), target = relation && this.models.get(relation.model);
-        if (!owner || !relation || !target) { this.unsure(`${part} is not a relation that can be followed`, scope, node); break; }
-        const inner = this.begin(target), end = part === given[0].value.split(".").at(-1);
-        if (end && this.callable(given.at(-1), scope)) this.closure(given.at(-1), scope, [inner]);
-        else if (end && /Relation$/.test(name)) this.words(given[1], scope).forEach((c) => this.column(inner, c));
-        this.settle(inner);
-        this.relationRead(owner, relation, target, `Only those with matching ${part}`, scope, node, [...inner.reads]);
-        this.more(inner, scope, node);
-        owner = target;
+      for (const route of this.names(given[0], scope)) {
+        let owner = model ?? undefined;
+        const parts = route.split(".");
+        for (const [at, part] of parts.entries()) {
+          const relation = owner?.relations.get(part), target = relation && this.models.get(relation.model);
+          if (!owner || !relation || !target) { this.unsure(`${part} is not a relation that can be followed`, scope, node); break; }
+          const inner = this.begin(target), end = at === parts.length - 1;
+          if (end && this.callable(given.at(-1), scope)) this.closure(given.at(-1), scope, [inner]);
+          else if (end && /Relation$/.test(name)) this.words(given[1], scope).forEach((c) => this.column(inner, c));
+          this.settle(inner);
+          this.relationRead(owner, relation, target, `Only those with matching ${part}`, scope, node, [...inner.reads]);
+          this.more(inner, scope, node);
+          owner = target;
+        }
       }
-      if (name === "withWhereHas") { query.with.push(...this.names(given[0])); for (const [k, v] of this.shapes(given, scope)) query.shaped.set(k, v); }
+      if (name === "withWhereHas") { query.with.push(...this.names(given[0], scope)); for (const [k, v] of this.shapes(given, scope)) query.shaped.set(k, v); }
       return query;
     }
     if (/^(or)?[wW]here(Not)?MorphedTo$/.test(name)) {
@@ -2709,7 +2756,9 @@ export class Tracer {
     } else if (first) {
       const held = this.eval(first, scope);
       if (this.asked(held, query, scope, node) && held.is !== "either") return;
-      const names = held.is === "array" ? [...(held.keys ?? []), ...(held.list ?? []).flatMap((v) => texts(v))] : texts(held);
+      // [["views", ">", 3], ["title", "x"]] in a variable: the first text of each part is a column
+      const inner = (v: Value): string[] => (v.is === "either" ? v.options.flatMap(inner) : v.is === "array" ? [...(v.keys ?? []), ...(v.list?.[0] ? inner(v.list[0]) : v.items.get("0") ? inner(v.items.get("0")!) : [])] : texts(v));
+      const names = held.is === "array" ? [...new Set([...(held.keys ?? []), ...[...(held.list ?? []), ...(held.each ? [held.each] : [])].flatMap(inner)])] : held.is === "either" ? held.options.flatMap((o) => (o.is === "array" ? [...(o.keys ?? []), ...(o.list ?? []).flatMap(inner)] : texts(o))) : texts(held);
       names.forEach((c) => this.column(query, c));
       if (!names.length || (held.is === "either" && held.options.some((o) => o.is === "other" || (o.is === "text" && o.value.includes(HOLE))))) query.notes.push(`by a column chosen in ${source(first)}`);
     }
@@ -2779,7 +2828,11 @@ export class Tracer {
     const value = isString(given[0]) ? ` ${given[0].value}` : "";
     const fails = name.endsWith("OrFail") ? ", or answer 404" : "";
     const message = words[name] ? words[name] + (NUMBER.has(name) ? value : "") : ONE.has(name) ? `Find ${a(thing)}${fails}` : NUMBER.has(name) ? `List${value} of ${plural(thing)}` : `List ${plural(thing)}${/aginate/.test(name) ? ", page by page" : ""}`;
-    const loaded = this.finishQuery(query, message, node, scope), only = query.only ?? null;
+    const beside = query.with;
+    if (/^(count|sum|avg|average|max|min|exists|doesntExist|pluck|implode)$/.test(name)) query.with = []; // these ask for no rows, so nothing is loaded with them
+    const loaded = this.finishQuery(query, message, node, scope);
+    query.with = beside;
+    const only = query.only ?? null;
     if (query.named?.size) loaded.named = new Map(query.named);
     const result: Value = !query.table ? OTHER : query.model ? (ONE.has(name) ? one(query.model, loaded, only) : { is: "models", model: query.model, loaded, only }) : { is: "row", table: query.table, many: !ONE.has(name), only, named: new Map(query.named) };
     if (query.model && (name === "firstOrNew" || name === "findOrNew")) return either([one(query.model, loaded, only), { ...one(query.model), bound: "new", pending: new Set([...found, ...ownKeys(query.relation)]) }]);
@@ -2936,7 +2989,7 @@ export class Tracer {
       for (const [x, y] of found.joins) joins.push([refs([x])[0], refs([y])[0]]);
       if (found.missing) this.unsure("The table in this SQL is chosen while running", scope, node);
     }
-    if (!usage.size) { if (!/^\s*((set|begin|commit|rollback|pragma|use)\b|select\s+(1|version\(\)|now\(\)|pg_(try_)?advisory\w+\([^()]*\)|(get|release)_lock\([^()]*\)|last_insert_id\(\))(\s+as\s+\w+)?\s*;?\s*$)/i.test(all[0])) this.unsure(holes ? "The table in this SQL is chosen while running" : "SQL without a table that can be recognized", scope, node); return OTHER; }
+    if (!usage.size) { if (!/^\s*((set|begin|commit|rollback|pragma|use|grant|revoke|flush|show|kill|(create|alter|drop)\s+(user|role|database|schema))\b|select\s+(1|version\(\)|now\(\)|pg_(try_)?advisory\w+\([^()]*\)|(get|release)_lock\([^()]*\)|last_insert_id\(\))(\s+as\s+\w+)?\s*;?\s*$)/i.test(all[0])) this.unsure(holes ? "The table in this SQL is chosen while running" : "SQL without a table that can be recognized", scope, node); return OTHER; }
     const tables = [...usage.values()], parts = tables.map((t) => ({ table: t.table, reads: this.use(t.table, "read", t.reads, t.action), writes: this.use(t.table, "write", t.writes, t.action) }));
     const main = Math.max(0, tables.findIndex((t) => t.action !== "read")), [first] = parts.splice(main, 1);
     const kind = tables[main].action, others = parts.length;
