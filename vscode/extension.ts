@@ -102,6 +102,8 @@ export class LaravelMap implements vscode.CodeLensProvider, vscode.Disposable {
   private again = false;
   /** Stopped by hand. Nothing is read until that is asked for. */
   private stopped = false;
+  /** Of everything that the map which is there was made from. */
+  private digest: string | null = null;
   private lensesChanged = new vscode.EventEmitter<void>();
   onDidChangeCodeLenses = this.lensesChanged.event;
   private apis = new Tree();
@@ -140,7 +142,8 @@ export class LaravelMap implements vscode.CodeLensProvider, vscode.Disposable {
 
   progress(done: number, all: number): void { this.apiView.message = `Reading ${basename(this.root!)}: ${done} of ${many(all, "API")}`; }
 
-  async read(): Promise<void> {
+  /** Reads the project. After a change, following the APIs is left out when it changed nothing that they are made from. */
+  async read(changed = false): Promise<void> {
     if (!this.root) return;
     this.stop();
     this.stopped = false;
@@ -148,16 +151,16 @@ export class LaravelMap implements vscode.CodeLensProvider, vscode.Disposable {
     this.stop(); // another reading may have begun meanwhile
     const root = this.root, begin = Date.now();
     // Most of what the reading makes is thrown away at once. With more room for that, a very large project takes a fifth less time.
-    const worker = new Worker(join(this.context.extensionPath, "dist", "worker.cjs"), { workerData: { root, name: basename(root) }, resourceLimits: { maxYoungGenerationSizeMb: 192 } });
+    const worker = new Worker(join(this.context.extensionPath, "dist", "worker.cjs"), { workerData: { root, name: basename(root), last: changed && this.result && !this.error ? this.digest : null }, resourceLimits: { maxYoungGenerationSizeMb: 192 } });
     this.busy(worker);
-    const done = new Promise<Result | null>((finish, fail) => {
-      worker.on("message", (told: Told) => { if ("result" in told) finish(told.result); else if (this.worker === worker) this.progress(told.done, told.all); });
+    const done = new Promise<Extract<Told, { result: Result } | { same: true }> | null>((finish, fail) => {
+      worker.on("message", (told: Told) => { if (!("done" in told)) finish(told); else if (this.worker === worker) this.progress(told.done, told.all); });
       worker.once("error", fail);
       worker.once("exit", () => finish(null)); // a newer reading has replaced this one
     });
-    let result: Result | null;
+    let told: Awaited<typeof done>;
     try {
-      result = await vscode.window.withProgress({ location: { viewId: "laravelMap.apis" } }, () => done);
+      told = await vscode.window.withProgress({ location: { viewId: "laravelMap.apis" } }, () => done);
     } catch (error) {
       if (this.worker !== worker) return;
       this.busy(null);
@@ -165,12 +168,15 @@ export class LaravelMap implements vscode.CodeLensProvider, vscode.Disposable {
       this.log.appendLine(this.error);
       if (!this.result) await this.state("failed"); // what was read before stays
       this.apiView.message = this.result ? "The last change could not be read. This is the map from before it." : undefined;
-      if (this.again) void this.read();
+      if (this.again) void this.read(true);
       return;
     }
-    if (!result || this.worker !== worker) return;
+    if (!told || this.worker !== worker) return;
     this.busy(null);
     this.error = null;
+    if ("same" in told) { this.say(this.result!); if (this.again) void this.read(true); return; }
+    const { result } = told;
+    this.digest = told.digest;
     this.result = result;
     this.fill(result);
     await this.state("ready");
@@ -178,7 +184,7 @@ export class LaravelMap implements vscode.CodeLensProvider, vscode.Disposable {
     for (const p of result.problems) this.log.appendLine(`  ${p.file}:${p.line} ${p.text}`);
     if (result.unreached.length) this.log.appendLine(`${many(result.unreached.length, "method")} with tables that no API leads to:`);
     for (const u of result.unreached) this.log.appendLine(`  ${u.file}:${u.line} ${u.name}`);
-    if (this.again) void this.read();
+    if (this.again) void this.read(true);
   }
 
   private fill(result: Result): void {
@@ -188,21 +194,26 @@ export class LaravelMap implements vscode.CodeLensProvider, vscode.Disposable {
     const uses = (name: string) => result.apis.filter((a) => own(a).some((t) => t.name === name)).length;
     this.tables.set(result.tables.map((table) => ({ kind: "table" as const, table, uses: uses(table.name) })).sort((a, b) => b.uses - a.uses || a.table.name.localeCompare(b.table.name)));
     this.apiView.description = result.project;
-    const { length } = result.problems;
-    this.apiView.message = length ? `${many(length, "place")} could not be read. See Output, Laravel Map.` : result.apis.length ? undefined : "No API was found in the routes folder.";
+    this.say(result);
     this.lensesChanged.fire();
     if (this.panel) this.render();
   }
 
+  /** The line above the list. */
+  private say(result: Result): void {
+    const { length } = result.problems;
+    this.apiView.message = length ? `${many(length, "place")} could not be read. See Output, Laravel Map.` : result.apis.length ? undefined : "No API was found in the routes folder.";
+  }
+
   /** A file was saved here, or changed by another program, such as a switch to another branch. */
   touched(path: string): void {
-    if (!this.root || !path.endsWith(".php") || this.outside(path) || /[\\/](vendor|storage|node_modules)[\\/]/.test(path.slice(this.root.length)) || !vscode.workspace.getConfiguration("laravelMap").get("readOnSave")) return;
+    if (!this.root || !path.endsWith(".php") || path.endsWith(".blade.php") || this.outside(path) || /[\\/](vendor|storage|node_modules)[\\/]/.test(path.slice(this.root.length)) || !vscode.workspace.getConfiguration("laravelMap").get("readOnSave")) return;
     clearTimeout(this.timer);
     this.timer = setTimeout(() => this.follow(), 400);
   }
 
   /** Reads after a change. A reading that goes on is not thrown away: on a large project none would ever end. */
-  follow(): void { if (this.stopped) return; if (this.worker) this.again = true; else void this.read(); }
+  follow(): void { if (this.stopped) return; if (this.worker) this.again = true; else void this.read(true); }
 
   private outside(path: string): boolean { const way = relative(this.root!, path); return way.startsWith("..") || isAbsolute(way); }
 

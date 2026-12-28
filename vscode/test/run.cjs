@@ -94,14 +94,30 @@ const tests = {
     await until("rest", () => !map.worker);
     const old = map.result, reading = map.read();
     await until("a reading", () => map.worker);
-    const { worker } = map;
+    const { worker } = map, path = join(map.root, "routes", "api.php");
+    writeFileSync(path, `${readFileSync(path, "utf8")}\nRoute::get('/meanwhile', [\\App\\Http\\Controllers\\LegacyController::class, 'index']);\n`);
     map.follow();
     assert.equal(map.worker, worker);
     await reading;
     const first = map.result;
     assert.notEqual(first, old);
-    await until("the reading after it", () => map.result !== first && !map.worker);
+    await until("the reading after it", () => !map.worker && !map.again && map.result.apis.some((a) => a.id === "GET /api/meanwhile"));
     assert.equal(map.again, false);
+  },
+  async "saving without a change that matters does not follow every API again"(map) {
+    await new Promise((r) => setTimeout(r, 1500)); // the events of the test before
+    await until("rest", () => !map.worker);
+    const old = map.result, path = join(map.root, "routes", "api.php"), code = readFileSync(path, "utf8");
+    writeFileSync(path, code);
+    map.follow();
+    await until("a reading", () => map.worker);
+    await until("its end", () => !map.worker);
+    assert.equal(map.result, old);
+    assert.ok(!map.apiView.message);
+    writeFileSync(path, code.replace("/meanwhile", "/later"));
+    map.follow();
+    await until("the new result", () => map.result.apis.some((a) => a.id === "GET /api/later"));
+    assert.ok(!map.result.apis.some((a) => a.id === "GET /api/meanwhile"));
   },
   async "reading can be stopped, and the map from before it stays"(map) {
     const old = map.result, reading = map.read();
