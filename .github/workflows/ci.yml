@@ -55,7 +55,7 @@ jobs:
           npm install --no-audit --no-fund "$RUNNER_TEMP"/laravel-map-*.tgz
           npx laravel-map "$GITHUB_WORKSPACE/test/shop" --out map.html | grep '^18 APIs'
           npx laravel-map "$GITHUB_WORKSPACE/test/shop" --against "$GITHUB_WORKSPACE/test/shop" --fail-on conflict,write
-          test "$(ls node_modules/laravel-map | sort | xargs)" = "CHANGELOG.md LICENSE README.md dist package.json page"
+          test "$(ls node_modules/laravel-map | sort | xargs)" = "CHANGELOG.md LICENSE README.md dist licenses package.json page"
       - run: npm run package
       - name: Only the expected files are in the package
         run: |
