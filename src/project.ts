@@ -261,6 +261,8 @@ export class Project {
       // use A { first as second; }
       const other = klass.node.body.filter((n: Node) => n.kind === "traituse").flatMap((n: Node) => n.adaptations ?? []).find((a: Node) => a.kind === "traitalias" && text(a.as).toLowerCase() === wanted);
       for (const owner of [klass, ...this.traits(klass)]) {
+        if (owner !== klass && other?.trait && this.resolve(klass.file, other.trait) !== owner.name) continue; // B::go as other
+        if (owner !== klass && !other && klass.node.body.some((n: Node) => n.kind === "traituse" && n.adaptations?.some((a: Node) => a.kind === "traitprecedence" && text(a.method).toLowerCase() === wanted && a.instead.some((t: Node) => this.resolve(klass.file, t) === owner.name)))) continue; // A::go insteadof B
         const asked = other && owner !== klass ? text(other.method).toLowerCase() : wanted;
         const node = owner.node.body.find((n: Node) => n.kind === "method" && text(n.name).toLowerCase() === asked);
         if (node?.body) { found = { owner, node }; break search; }

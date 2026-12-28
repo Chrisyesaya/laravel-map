@@ -29,7 +29,7 @@ const plain = P("protected function title(): Attribute { return Attribute::set(f
 const cases: [name: string, body: string, expected: string, files?: Record<string, string>, members?: string][] = [
   ["a repository that makes its model from the name of a class", "return (new PostRepo)->live([1]);", "comments r:body,post_id | posts r:id,status", repo],
   ["a new row in such a repository", "return (new PostRepo)->create(['title' => 1]);", "posts w:title", repo],
-  ["one group of rows, by its key", "$g = Post::all()->groupBy('status'); return $g->get(1, collect())->map(fn ($p) => $p->title);", "posts r:title"],
+  ["one group of rows, by its key", "$g = Post::all()->groupBy('status'); return $g->get(1, collect())->map(fn ($p) => $p->title);", "posts r:status,title"],
   ["an order by a column of the table in between", "return User::find(1)->posts;", "posts r:id | tags r:id,name | users r:id", { "app/Models/User.php": `${E}class User extends Model { public function posts() { return $this->belongsToMany(Post::class, 'tags', 'id', 'name')->withPivot('name')->orderBy('name'); } }` }],
   ["the cases of an enum in a trait", "return Kind::list();", "", { [`${C}Kind.php`]: "enum Kind: string { use L; case A = 'a'; }", [`${C}L.php`]: "trait L { public static function list() { return array_map(fn ($c) => $c->value, self::cases()); } }" }],
   ["new static in a class above", "return A2::make(Post::find(1))->go();", "posts r:id,title", { [`${C}A1.php`]: "abstract class A1 { public static function make($p) { return self::from($p); } public static function from($p) { $x = new static; $x->p = $p; return $x; } }", [`${C}A2.php`]: "class A2 extends A1 { public $p; public function go() { return $this->p->title; } }" }],
@@ -124,6 +124,20 @@ const cases: [name: string, body: string, expected: string, files?: Record<strin
   ["a part of a JSON column, and a column with its table", "Post::where('id', 1)->update(['body->x' => 1]); Post::find(2)->update(['posts.title' => 1]); return 1;", "posts r:id w:body"],
   ["ofMany() with columns and a condition", "return Post::first()->last;", "comments r:body,id,post_id,user_id | posts", P("public function last() { return $this->hasOne(Comment::class)->ofMany(['body' => 'max', 'id' => 'max'], fn ($q) => $q->where('user_id', 1)); }")],
   ["latestOfMany() by a column", "return Post::first()->last;", "comments r:body,post_id | posts", P("public function last() { return $this->hasOne(Comment::class)->latestOfMany('body'); }")],
+  ["what an event sends to the browser", "broadcast(new Ev(Post::first())); return 1;", "posts r:title | tags", { "app/Http/Controllers/Ev.php": "class Ev implements \\Illuminate\\Contracts\\Broadcasting\\ShouldBroadcast { public function __construct(public Post $p) {} public function broadcastWith() { return ['t' => $this->p->title, 'n' => Tag::count()]; } }" }],
+  ["middleware of a job, and failed()", "J1::dispatch(); return 1;", "posts | tags", { "app/Http/Controllers/J1.php": "class J1 { use \\Illuminate\\Foundation\\Bus\\Dispatchable; public function middleware() { return [new Mw]; } public function handle() { } public function failed($e) { Tag::count(); } }", "app/Http/Controllers/Mw.php": "class Mw { public function handle($j, $next) { Post::count(); $next($j); } }" }],
+  ["fresh() with relations", "$p = Post::first(); return $p->fresh(['comments'])->title;", "comments r:post_id | posts r:id,title"],
+  ["$post->views++", "$p = Post::lockForUpdate()->find(1); $p->views++; $p->save(); return 1;", "posts r:id,views w:views"],
+  ["+=, .= and ??= on a column", "$p = Post::find(1); $p->views += 2; $p->title .= 'x'; $p->status ??= 1; $p->save(); return 1;", "posts r:id,status,title,views w:status,title,views"],
+  ["a column of $post->user, saved later", "$p = Post::find(1); $p->user->name = 'x'; $p->user->save(); return 1;", "posts r:id,user_id | users r:id w:name"],
+  ["two traits with the same method", "return (new Ab)->go();", "posts", { [C + "Ab.php"]: "class Ab { use A1, B1 { A1::go insteadof B1; B1::go as other; } }", [C + "A1.php"]: "trait A1 { public function go() { return $this->other(); } }", [C + "B1.php"]: "trait B1 { public function go() { return Post::count(); } }" }],
+  ["pluck() through a relation", "return Post::with('comments')->get()->pluck('comments.*.body');", "comments r:body,post_id | posts"],
+  ["data_get()", "return data_get(Post::first(), 'user.name');", "posts r:user_id | users r:id,name"],
+  ["mapInto() a resource", "return Post::all()->mapInto(R::class);", "posts r:title", { [C + "R.php"]: "class R extends \\Illuminate\\Http\\Resources\\Json\\JsonResource { public function toArray($r) { return ['t' => $this->title]; } }" }],
+  ["count() of a column", "return Post::distinct()->count('status');", "posts r:status"],
+  ["the database as app('db')", "return app('db')->table('posts')->count() + resolve('db')->table('tags')->count();", "posts | tags"],
+  ["the connection of a model", "return (new Post)->getConnection()->table('tags')->count();", "tags"],
+  ["columns that a list is filtered and sorted by", "return Post::all()->where('status', 1)->sortBy('views')->pluck('title');", "posts r:status,title,views"],
 ];
 for (const [name, body, expected, files, members] of cases) test(name, () => assert.equal(show(api(body, files, members)), expected));
 

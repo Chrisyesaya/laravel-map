@@ -99,7 +99,7 @@ const cases: [name: string, body: string, expected: string, files?: Record<strin
     { [`${C}Box.php`]: "class Box { private $by = 'id'; public function by($c) { $this->by = $c; return $this; } public function rows() { return Post::where($this->by, 1)->count(); } }" }],
   ["a column without its table, of a table that is joined", "return DB::table('posts')->join('users', 'users.id', '=', 'posts.user_id')->where('email', 1)->count();", "posts r:user_id | users r:email,id"],
   ["a column that only another table has", "return Tag::find(1)->title;", "tags r:id | ?"],
-  ["a method that returns a collection of rows", "return $this->some()->sortBy('title')->values();", "posts r:status", { "app/Providers/P.php": "class P { public function boot() { \\Illuminate\\Database\\Eloquent\\Builder::macro('rows', function () { return $this->getModel()->newCollection($this->where('status', 1)->get()->all()); }); } }" },
+  ["a method that returns a collection of rows", "return $this->some()->sortBy('title')->values();", "posts r:status,title", { "app/Providers/P.php": "class P { public function boot() { \\Illuminate\\Database\\Eloquent\\Builder::macro('rows', function () { return $this->getModel()->newCollection($this->where('status', 1)->get()->all()); }); } }" },
     "private function some(): \\Illuminate\\Support\\Collection { return Post::query()->rows(); }"],
 ];
 for (const [name, body, expected, files, members] of cases) test(name, () => assert.equal(show(api(body, files, members)), expected));
@@ -120,7 +120,7 @@ const more: typeof cases = [
   ["a new password", "return Password::reset($request->all(), function ($user) { $user->name = 'x'; $user->save(); });", "password_reset_tokens r:created_at,email,token d | users r:email,id w:name"],
   ["a collection of resources that names them", "return new Many(Post::where('status', 1)->paginate());", "posts r:status,title", { [`${C}R.php`]: RES, [`${C}Many.php`]: "class Many extends \\Illuminate\\Http\\Resources\\Json\\ResourceCollection { public $collects = R::class; }" }],
   ["a collection of resources by its name", "return new RCollection(Post::all());", "posts r:title", { [`${C}R.php`]: RES, [`${C}RCollection.php`]: "class RCollection extends \\Illuminate\\Http\\Resources\\Json\\ResourceCollection { public function toArray($r) { return ['data' => $this->collection]; } }" }],
-  ["one row of a list, by its key", "$all = Post::all()->keyBy('id'); return $all->get(5)->title . $all->pull(6)->body . $all->random()->views;", "posts r:body,title,views"],
+  ["one row of a list, by its key", "$all = Post::all()->keyBy('id'); return $all->get(5)->title . $all->pull(6)->body . $all->random()->views;", "posts r:body,id,title,views"],
   ["a column with the name of its table", "return Post::live()->count();", "posts r:status,views", { "app/Models/Post.php": `${E}class Post extends Model { public function scopeLive($q) { return $q->where($this->qualifyColumn('status'), 1)->orderBy($q->qualifyColumn('views')); } }` }],
   ["an answer that is written while it is sent", "return new \\Symfony\\Component\\HttpFoundation\\StreamedResponse(function () { Post::orderBy('id')->chunk(5, function ($rows) { foreach ($rows as $row) { echo $row->title; } }); }, 200, []);", "posts r:id,title"],
   ["a download that is written while it is sent", "return response()->streamDownload(function () { echo Post::count(); }, 'x.csv');", "posts"],
