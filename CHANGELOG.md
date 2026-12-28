@@ -86,6 +86,12 @@ Found in Krayin, Pterodactyl and OpnForm:
 - `Post::$scope()`, `getRelationValue()`, and the rules of `korridor/laravel-model-validation-rules`.
 - A model of a package, as in `Token::where(...)` of Passport or `Role::create(...)` of Spatie, was passed over in silence. The
   tables of Sanctum and Passport are now shown, and any other model of a package says *Not certain*.
+- Three packages of Spatie: roles and permissions, with the names and models of `config/permission.php`, the check that they
+  add to every `can()` and `authorize()`, and their middleware; the log of `laravel-activitylog`; and the files of
+  `laravel-medialibrary`.
+- `Gate::before()` and `Gate::after()`, which run at every check.
+- What a relation asks for by itself beyond its own table, as in `$this->hasMany(Item::class)->with('list')`, `->join(...)` or
+  `->wherePivot(...)`. In Monica this left out the table `value_lists` in 42 APIs.
 - `$x instanceof Post` tells what `$x` is: inside the condition, below one that leaves, in `match (true)` and in `? :`. Code
   below a condition that always leaves is no longer followed. A listener that only acts on users, for example, is no longer
   followed into its work for assets.

@@ -92,15 +92,33 @@ export class Project {
       if (place.endsWith(".php")) { if (existsSync(path)) this.open(path, local(root, path)); } else this.walk(path);
     }
     const above = [...this.classes.values()].flatMap((k) => [k.parent, ...k.traits]), named = this.files.flatMap((f) => [...f.uses.values()]);
-    for (const name of new Set([...above, ...named])) {
-      const known = name && !this.classes.has(name) ? PACKAGES[name] : undefined;
-      if (known) this.scan({ path: known.place, namespace: "", uses: new Map(), tree: parser.parseCode(known.code, known.place), source: known.code, described: true });
-    }
+    const wanted = new Set([...above, ...named]);
+    const asked = this.read(join(root, "composer.json"));
+    for (const [name, { composer }] of Object.entries(PACKAGES)) if ((composer && asked.includes(`"${composer}"`)) || this.files.some((f) => f.source.includes(name))) wanted.add(name);
+    for (const name of wanted) if (name && !this.classes.has(name)) this.describe(name);
     // PostProxy::modelClass() and PostProxy::find() of the package Concord, which Bagisto and Krayin use, are those of Post.
     for (const { name, parent } of this.classes.values()) {
       const model = name.replace(/Proxy$/, "");
       if (parent === "Konekt\\Concord\\Proxies\\ModelProxy" && model !== name && this.classes.has(model)) this.proxies.set(name, model);
     }
+  }
+
+  private readonly described = new Set<string>();
+  /** Reads the description of a package, and of what it is made of. */
+  private describe(name: string): void {
+    const known = PACKAGES[name];
+    if (!known || this.described.has(name)) return;
+    this.described.add(name);
+    const settings = known.settings && existsSync(join(this.root, known.settings)) ? this.read(join(this.root, known.settings)) : "";
+    const on = (key: string) => new RegExp(`^\\s*['"]${key}['"]\\s*=>\\s*(?:true|env\\([^)]*,\\s*true\\))`, "m").test(settings);
+    const code = known.code.replace(/\{(\w+)\?(.*?)\?\}/g, (_, key: string, part: string) => (on(key) ? part : "")).replace(/\{(\w+)(?::([\w\\]+))?\}/g, (_, key: string, usual: string = key) => {
+      const own = new RegExp(`^\\s*['"]${key}['"]\\s*=>\\s*(?:['"](\\w+)['"]|\\\\?([\\w\\\\]+)::class)`, "m").exec(settings);
+      if (!own?.[2]) return own?.[1] ?? usual;
+      return `\\${own[2].includes("\\") ? own[2] : new RegExp(`^use\\s+([\\w\\\\]*\\b${own[2]});`, "m").exec(settings)?.[1] ?? usual.slice(1)}`;
+    });
+    const file: File = { path: known.place, namespace: "", uses: new Map(), tree: parser.parseCode(code, known.place), source: code, described: true };
+    this.scan(file);
+    for (const next of Object.keys(PACKAGES)) if (!this.classes.has(next) && code.includes(next)) this.describe(next);
   }
 
   /** Folders and files that composer.json loads, such as "domain/" or "helpers.php". */

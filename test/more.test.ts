@@ -287,3 +287,16 @@ test("the same code behind two addresses gets the model of each", () => {
     "app/Gone.php": "class Gone { public function go() { return $this->in(); } private function in() { return request()->route('item')->delete(); } }" });
   assert.deepEqual(apis.map(show), ["posts r:id d", "tags r:id d"]);
 });
+
+const OWN: [title: string, relation: string, asked: string][] = [
+  ["the table between", "$this->belongsToMany(Tag::class, 'post_tag', 'post_id', 'tag_id')->wherePivot('created_at', 1)", "post_tag r:created_at,post_id,tag_id | posts | tags r:id"],
+  ["the order of the table between", "$this->belongsToMany(Tag::class, 'post_tag', 'post_id', 'tag_id')->orderByPivot('created_at')", "post_tag r:created_at,post_id,tag_id | posts | tags r:id"],
+  ["another table that is loaded", "$this->hasMany(Comment::class, 'post_id')->with('user')", "comments r:post_id,user_id | posts | users r:id"],
+  ["another table that is joined", "$this->hasMany(Comment::class, 'post_id')->join('users', 'users.id', '=', 'comments.user_id')->orderBy('users.name')", "comments r:post_id,user_id | posts | users r:id,name"],
+  ["another table inside whereExists()", "$this->hasMany(Comment::class, 'post_id')->whereExists(fn ($q) => $q->from('tags')->where('tags.name', 1))", "comments r:post_id | posts | tags r:name"],
+];
+for (const [title, relation, asked] of OWN) test(`a relation asks for more by itself: ${title}`, () => {
+  const thing = { "app/Models/Thing.php": `class Thing extends \\Illuminate\\Database\\Eloquent\\Model { protected $table = 'posts'; public function own() { return ${relation}; } }`,
+    "database/migrations/2024_01_02_000000_pivot.php": "return new class extends Migration { public function up() { Schema::table('post_tag', fn ($table) => $table->timestamps()); } };" };
+  for (const body of ["Thing::first()->own", "Thing::with('own')->get()", "Thing::first()->own()->get()"]) assert.equal(show(api(`return \\App\\Models\\${body};`, thing)), asked, body);
+});
