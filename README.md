@@ -123,7 +123,7 @@ the summary of the job, but no comment, because GitHub does not let them write. 
 | **SQL** | SQL Server, PostgreSQL and MySQL: `WITH`, `MERGE`, updates with joins, SQL put together from pieces |
 | **Tables** | Migrations, schema dumps, and tables without either, with the columns that the code names |
 | **Around it** | Form requests, policies, API resources, transformers of League Fractal, jobs, events, listeners, mail, notifications |
-| **Packages** | The login traits of `laravel/ui`, the tokens of Sanctum and Passport, `laravel-permission`, `laravel-activitylog` and `laravel-medialibrary` of Spatie, `laravel/scout`, `astrotomic/laravel-translatable`, `owen-it/laravel-auditing`, `kalnoy/nestedset`, repositories of `prettus/l5-repository`, model proxies of `konekt/concord` and rules of `korridor/laravel-model-validation-rules`, through a description of what they do. Other packages are not read |
+| **Packages** | The login traits of `laravel/ui`, the tokens of Sanctum and Passport, `laravel-permission`, `laravel-activitylog` and `laravel-medialibrary` of Spatie, `laravel/scout`, `astrotomic/laravel-translatable`, `owen-it/laravel-auditing`, `kalnoy/nestedset`, `silber/bouncer`, repositories of `prettus/l5-repository`, model proxies of `konekt/concord` and rules of `korridor/laravel-model-validation-rules`, through a description of what they do. Other packages are not read |
 | **Interfaces** | The class that is bound to it, or else all classes of the project that stand behind it, like the branches of a condition |
 
 ## What it does not know

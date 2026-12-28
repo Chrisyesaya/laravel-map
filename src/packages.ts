@@ -620,6 +620,14 @@ namespace OwenIt\\Auditing\\Models {
     public function getMetadata() { return [$this->event, $this->url, $this->ip_address, $this->user_agent, $this->tags, $this->created_at]; }
   }
 }
+namespace OwenIt\\Auditing\\Events {
+  class AuditCustom {
+    public function __construct(public $model) {}
+  }
+}
+namespace OwenIt\\Auditing\\Listeners {
+  class RecordCustomAudit { public function handle(\\OwenIt\\Auditing\\Events\\AuditCustom $event) { $event->model->keepAudit('custom'); } }
+}
 namespace OwenIt\\Auditing {
   trait Auditable {
     public static function bootAuditable() {
@@ -629,7 +637,7 @@ namespace OwenIt\\Auditing {
       static::restored(fn ($model) => $model->keepAudit('restored'));
     }
     public function audits() { return $this->morphMany({implementation:\\OwenIt\\Auditing\\Models\\Audit}::class, 'auditable'); }
-    protected function keepAudit($event) {
+    public function keepAudit($event) {
       $this->audits()->create(['event' => $event, '{morph_prefix:user}_type' => 'x', '{morph_prefix:user}_id' => 1, 'old_values' => [], 'new_values' => [], 'url' => 'x', 'ip_address' => 'x', 'user_agent' => 'x', 'tags' => 'x']);
     }
     public static function withoutAuditing($callback, $globally = false) { return $callback(); }
@@ -639,7 +647,144 @@ namespace OwenIt\\Auditing {
   }
 }
 `;
-for (const name of ["Auditable", "Models\\Audit"]) PACKAGES[`OwenIt\\Auditing\\${name}`] = { place: "vendor/owen-it/laravel-auditing", code: AUDITED, settings: "config/audit.php" };
+for (const name of ["Auditable", "Models\\Audit", "Events\\AuditCustom"]) PACKAGES[`OwenIt\\Auditing\\${name}`] = { place: "vendor/owen-it/laravel-auditing", code: AUDITED, settings: "config/audit.php" };
+
+// https://github.com/JosephSilber/bouncer
+const BOUNCER = `<?php
+namespace Silber\\Bouncer\\Database {
+  class Ability extends \\Illuminate\\Database\\Eloquent\\Model {
+    protected $table = 'abilities';
+    protected $guarded = [];
+    public function roles() { return $this->morphedByMany(Role::class, 'entity', 'permissions'); }
+    public function users() { return $this->morphedByMany(\\Illuminate\\Foundation\\Auth\\User::class, 'entity', 'permissions'); }
+  }
+  class Role extends \\Illuminate\\Database\\Eloquent\\Model {
+    use Concerns\\HasAbilities;
+    protected $table = 'roles';
+    protected $guarded = [];
+    public function users() { return $this->morphedByMany(\\Illuminate\\Foundation\\Auth\\User::class, 'entity', 'assigned_roles'); }
+    public function assignTo($model) { (new \\Silber\\Bouncer\\Conductor('x'))->give(); return $this; }
+    public function retractFrom($model) { (new \\Silber\\Bouncer\\Conductor('x'))->from($model); return $this; }
+  }
+  trait HasRolesAndAbilities { use Concerns\\HasRoles; use Concerns\\HasAbilities; }
+}
+namespace Silber\\Bouncer\\Database\\Concerns {
+  use Silber\\Bouncer\\Conductor;
+  trait HasRoles {
+    public function roles() { return $this->morphToMany(\\Silber\\Bouncer\\Database\\Role::class, 'entity', 'assigned_roles'); }
+    public function getRoles() { return $this->roles()->pluck('name'); }
+    public function assign($roles) { (new Conductor('x'))->give(); return $this; }
+    public function retract($roles) { (new Conductor('x'))->from($this); return $this; }
+    public function isAn(...$roles) { return $this->roles()->pluck('name')->contains('x'); }
+    public function isA(...$roles) { return $this->isAn(); }
+    public function isNotAn(...$roles) { return ! $this->isAn(); }
+    public function isNotA(...$roles) { return ! $this->isAn(); }
+    public function isAll(...$roles) { return $this->isAn(); }
+    public function scopeWhereIs($query, $role) { return $query->whereHas('roles', fn ($q) => $q->where('name', 'x')); }
+    public function scopeWhereIsAll($query, $role) { return $query->whereHas('roles', fn ($q) => $q->where('name', 'x')); }
+    public function scopeWhereIsNot($query, $role) { return $query->whereDoesntHave('roles', fn ($q) => $q->where('name', 'x')); }
+  }
+  trait HasAbilities {
+    public function abilities() { return $this->morphToMany(\\Silber\\Bouncer\\Database\\Ability::class, 'entity', 'permissions'); }
+    public function getAbilities() { return Conductor::known(); }
+    public function getForbiddenAbilities() { return Conductor::known(); }
+    public function checkPermissionTo($ability) { return Conductor::known()->contains('name', 'x'); }
+    public function allow($ability = null, $model = null) { (new Conductor('x'))->to($ability); return $this; }
+    public function forbid($ability = null, $model = null) { (new Conductor('x'))->to($ability); return $this; }
+    public function disallow($ability = null, $model = null) { (new Conductor('x'))->stop(); return $this; }
+    public function unforbid($ability = null, $model = null) { (new Conductor('x'))->stop(); return $this; }
+  }
+}
+namespace Silber\\Bouncer {
+  use Illuminate\\Support\\Facades\\DB;
+  use Silber\\Bouncer\\Database\\Ability;
+  use Silber\\Bouncer\\Database\\Role;
+  // What Bouncer::allow(...), assign(...) and sync(...) give.
+  class Conductor {
+    // Everything that this user is allowed to do, directly, through a role, or as everyone.
+    public static function known() {
+      return Ability::query()->join('permissions', 'permissions.ability_id', '=', 'abilities.id')->join('roles', 'roles.id', '=', 'permissions.entity_id')->join('assigned_roles', 'assigned_roles.role_id', '=', 'roles.id')
+        ->where('permissions.forbidden', false)->where('permissions.entity_type', 'x')->where('assigned_roles.entity_id', 1)->where('assigned_roles.entity_type', 'x')
+        ->get()->map(fn ($one) => [$one->name, $one->entity_id, $one->entity_type, $one->only_owned]);
+    }
+    public function to($abilities, $model = null, array $attributes = []) {
+      Role::query()->firstOrCreate(['name' => 'x']);
+      Ability::query()->firstOrCreate(['name' => 'x', 'entity_id' => 1, 'entity_type' => 'x', 'only_owned' => false], ['title' => 'x']);
+      DB::table('permissions')->where('ability_id', 1)->where('entity_id', 1)->where('entity_type', 'x')->where('forbidden', false)->get();
+      DB::table('permissions')->insert(['ability_id' => 1, 'entity_id' => 1, 'entity_type' => 'x', 'forbidden' => false]);
+    }
+    public function everything() { $this->to('*'); }
+    public function toManage($model) { $this->to('*'); }
+    public function toOwn($model) { $this->to('*'); return $this; }
+    public function toOwnEverything() { $this->to('*'); return $this; }
+    public function give() {
+      Role::query()->firstOrCreate(['name' => 'x']);
+      DB::table('assigned_roles')->where('role_id', 1)->where('entity_id', 1)->where('entity_type', 'x')->get();
+      DB::table('assigned_roles')->insert(['role_id' => 1, 'entity_id' => 1, 'entity_type' => 'x']);
+    }
+    public function from($authority) {
+      Role::query()->where('name', 'x')->pluck('id');
+      DB::table('assigned_roles')->where('role_id', 1)->where('entity_id', 1)->where('entity_type', 'x')->delete();
+    }
+    public function stop() {
+      Role::query()->where('name', 'x')->first();
+      Ability::query()->where('name', 'x')->where('entity_id', 1)->where('entity_type', 'x')->pluck('id');
+      DB::table('permissions')->where('ability_id', 1)->where('entity_id', 1)->where('entity_type', 'x')->delete();
+    }
+    public function roles($roles) {
+      Role::query()->where('name', 'x')->pluck('id');
+      DB::table('assigned_roles')->where('role_id', 1)->where('entity_id', 1)->where('entity_type', 'x')->delete();
+      DB::table('assigned_roles')->insert(['role_id' => 1, 'entity_id' => 1, 'entity_type' => 'x']);
+    }
+    public function abilities($abilities) { $this->stop(); $this->to($abilities); }
+    public function forbiddenAbilities($abilities) { $this->stop(); $this->to($abilities); }
+    public function a(...$roles) { return DB::table('assigned_roles')->join('roles', 'roles.id', '=', 'assigned_roles.role_id')->where('assigned_roles.entity_id', 1)->where('assigned_roles.entity_type', 'x')->pluck('roles.name')->contains('x'); }
+    public function an(...$roles) { return $this->a(); }
+    public function notA(...$roles) { return $this->a(); }
+    public function notAn(...$roles) { return $this->a(); }
+    public function all(...$roles) { return $this->a(); }
+  }
+  class Assigning { public function to($authority) { (new Conductor)->give(); return true; } }
+  class Removing extends Conductor { public function to($abilities, $model = null, array $attributes = []) { $this->stop(); } }
+  class Scoping { public function to($id) { return $this; } public function onlyRelations() { return $this; } public function dontScopeRoleAbilities() { return $this; } public function get() { return 1; } public function remove() {} public function once($callback) { return $callback(); } }
+  class BouncerFacade {
+    public static function can($ability, $arguments = []) { return Conductor::known()->contains('name', 'x'); }
+    public static function canAny($abilities, $arguments = []) { return static::can('x'); }
+    public static function cannot($ability, $arguments = []) { return ! static::can('x'); }
+    public static function authorize($ability, $arguments = []) { return static::can('x'); }
+    public static function allows($ability, $arguments = []) { return static::can('x'); }
+    public static function denies($ability, $arguments = []) { return ! static::can('x'); }
+    public static function allow($authority) { return new Conductor; }
+    public static function allowEveryone() { return new Conductor; }
+    public static function forbid($authority) { return new Conductor; }
+    public static function forbidEveryone() { return new Conductor; }
+    public static function disallow($authority) { return new Removing; }
+    public static function disallowEveryone() { return new Removing; }
+    public static function unforbid($authority) { return new Removing; }
+    public static function unforbidEveryone() { return new Removing; }
+    public static function assign($roles) { return new Assigning; }
+    public static function retract($roles) { return new Conductor; }
+    public static function sync($authority) { return new Conductor; }
+    public static function is($authority) { return new Conductor; }
+    public static function role(array $attributes = []) { return new Role; }
+    public static function ability(array $attributes = []) { return new Ability; }
+    public static function scope($scope = null) { return new Scoping; }
+    public static function refresh($authority = null) {}
+    public static function refreshFor($authority) {}
+    public static function cache($cache = null) {}
+    public static function dontCache() {}
+    public static function useAbilityModel($model) {}
+    public static function useRoleModel($model) {}
+    public static function useUserModel($model) {}
+    public static function tables(array $map) {}
+    public static function ownedVia($model, $attribute = null) {}
+    public static function runBeforePolicies($boolean = true) {}
+    public static function define($ability, $callback) {}
+  }
+  class Bouncer extends BouncerFacade {}
+}
+`;
+for (const name of ["Bouncer", "BouncerFacade", "Database\\HasRolesAndAbilities", "Database\\Concerns\\HasRoles", "Database\\Concerns\\HasAbilities", "Database\\Role", "Database\\Ability"]) PACKAGES[`Silber\\Bouncer\\${name}`] = { place: "vendor/silber/bouncer", code: BOUNCER };
 
 // https://github.com/lazychaser/laravel-nestedset
 PACKAGES["Kalnoy\\Nestedset\\NodeTrait"] = { place: "vendor/kalnoy/nestedset", code: `<?php
