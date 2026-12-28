@@ -860,8 +860,8 @@ export class Tracer {
   /** view("posts.show", ["post" => $post]): what the page gets. It is only followed when it is shown. */
   private page(given: Node[], scope: Scope): Value {
     const [name, ...rest] = given.map((a) => this.eval(a.kind === "namedargument" ? a.value : a, scope));
-    const names = name.is === "array" ? (name.list ?? []).flatMap((v) => texts(v)) : texts(name), first = name.is === "array" ? names.find((n) => this.project.template(n)) ?? names[0] : null;
-    const result: Value & { is: "array" } = { is: "array", keys: null, items: new Map(), open: name.is === "either" || name.is === "other", page: (first ? [first] : names).filter((n) => !n.includes(HOLE)) };
+    const names = name.is === "array" ? (name.list ?? []).flatMap((v) => texts(v)) : texts(name, true), first = name.is === "array" ? names.find((n) => this.project.template(n)) ?? names[0] : null;
+    const result: Value & { is: "array" } = { is: "array", keys: null, items: new Map(), open: name.is === "either" || name.is === "other", page: first ? [first] : names };
     for (const more of rest) this.add(result, more);
     return result;
   }
@@ -904,8 +904,12 @@ export class Tracer {
   }
 
   private show(page: Value & { is: "array" }, scope: Scope, node: Node): void {
-    if ((!page.page!.length || page.open) && this.carries(page.items.values())) this.unsure("Which page is shown here is chosen while running", scope, node);
-    for (const name of page.page!) this.showOne(name, page.items, scope, node);
+    if (!page.page!.length || (page.open && this.carries(page.items.values()))) this.unsure("Which page is shown here is chosen while running", scope, node);
+    for (const name of page.page!) {
+      const all = name.includes(HOLE) ? this.project.pages(name.split(HOLE)) : [name]; // view("modals.{$type}")
+      if (!all.length || all.length > KINDS) this.unsure(all.length ? `Which of ${all.length} pages is shown here is chosen while running` : "Which page is shown here is chosen while running", scope, node);
+      else for (const one of all) this.showOne(one, page.items, scope, node);
+    }
   }
   private showOne(name: string, vars: Map<string, Value>, scope: Scope, node: Node): void {
     if (/^(mail|notifications|pagination)::/.test(name) && !this.project.template(name)) return; // of Laravel
@@ -954,8 +958,7 @@ export class Tracer {
   private inPage(name: string, given: Node[], scope: Scope, node: Node): Value | null {
     const value = (n: Node | undefined): Value => (n ? this.callable(n, scope) ?? this.eval(n, scope) : OTHER);
     const include = (names: string[], data: Value) => {
-      const page: Value & { is: "array" } = { is: "array", keys: null, items: new Map(scope.vars), page: names.filter((n) => !n.includes(HOLE)) };
-      if (page.page!.length < names.length || !names.length) page.open = true;
+      const page: Value & { is: "array" } = { is: "array", keys: null, items: new Map(scope.vars), page: names };
       this.add(page, data);
       this.show(page, scope, node);
       return OTHER;

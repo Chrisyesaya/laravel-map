@@ -41,6 +41,7 @@ const CASES: [what: string, expected: string, page: string, body?: string, more?
   ["with() after the page of a mail", "comments r:post_id | posts", "", "\\Illuminate\\Support\\Facades\\Mail::to('a')->send(new \\App\\Told(Post::first())); return 1;", { [`${V}mail.blade.php`]: "{{ $one->comments }}",
     "app/Told.php": "class Told extends \\Illuminate\\Mail\\Mailable { public function __construct(private Post $post) {} public function build() { return $this->markdown('mail')->subject('x')->with(['one' => $this->post]); } }" }],
   ["Mail::send() with a page", "comments r:post_id | posts | tags r:name", "{{ $post->comments }}", "\\Illuminate\\Support\\Facades\\Mail::send('p', ['post' => Post::first()], function ($m) { $m->to(Tag::value('name')); }); return 1;"],
+  ["a page whose name is partly known", "comments r:post_id | posts | tags r:name", "", "return view(\"kind.{$request->x}\", ['post' => Post::first()]);", { [`${V}kind/a.blade.php`]: "{{ $post->comments }}", [`${V}kind/b.blade.php`]: "{{ \\App\\Models\\Tag::value('name') }}" }],
   // What cannot be known is said
   ["a page that is not there", "posts | ?", "", "return view('nowhere', ['post' => Post::first()]);"],
   ["a page that is not there, and gets no rows", "", "", "return view('nowhere', ['a' => 1]);"],

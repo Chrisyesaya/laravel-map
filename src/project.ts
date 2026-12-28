@@ -167,6 +167,11 @@ export class Project {
     if (existsSync(root) && statSync(root).isDirectory()) visit(root, prefix);
   }
 
+  /** The pages whose name has these parts, with anything between them. */
+  pages(parts: string[]): string[] {
+    const fits = new RegExp(`^${parts.map((p) => p.replaceAll("/", ".").replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("[^.]*")}$`);
+    return [...this.templates.keys()].filter((name) => fits.test(name));
+  }
   /** The code of a page, or why it cannot be read. */
   template(name: string): Template | null {
     const page = this.templates.get(name.replaceAll("/", "."));

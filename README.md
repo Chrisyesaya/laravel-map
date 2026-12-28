@@ -84,7 +84,7 @@ columns with another type. A migration that drops or renames something is checke
 |---|---|
 | **Gone, but still used** | The code of an API names the column or table. This breaks |
 | **Gone, and perhaps still used** | An API uses the table, and has a part that is not certain |
-| **Gone** | No API was seen to name it. Commands, scheduled work and Blade views are not looked at, so search for the name too |
+| **Gone** | No API was seen to name it. Commands, scheduled work and pages that no API shows are not looked at, so search for the name too |
 
 `--fail-on conflict,possible,write,uncertain` ends with an error for the kinds that you choose. `--json` and `--out FILE`
 work here as well.
@@ -122,6 +122,7 @@ the summary of the job, but no comment, because GitHub does not let them write. 
 | **Query builder** | Joins, subqueries, unions, `when()`, raw parts, transactions, several connections |
 | **SQL** | SQL Server, PostgreSQL and MySQL: `WITH`, `MERGE`, updates with joins, SQL put together from pieces |
 | **Tables** | Migrations, schema dumps, and tables without either, with the columns that the code names |
+| **Pages** | Blade: relations that load while a page is written, `@include`, layouts, components with and without a class, `@can`, view composers and `View::share()`. Livewire: what a component does when it is shown |
 | **Around it** | Form requests, policies, API resources, transformers of League Fractal, jobs, events, listeners, mail, notifications |
 | **Packages** | The login traits of `laravel/ui`, the tokens of Sanctum and Passport, `laravel-permission`, `laravel-activitylog` and `laravel-medialibrary` of Spatie, `laravel/scout`, `astrotomic/laravel-translatable`, `owen-it/laravel-auditing`, `kalnoy/nestedset`, `silber/bouncer`, repositories of `prettus/l5-repository`, model proxies of `konekt/concord` and rules of `korridor/laravel-model-validation-rules`, through a description of what they do. Other packages are not read |
 | **Interfaces** | The class that is bound to it, or else all classes of the project that stand behind it, like the branches of a condition |
@@ -137,8 +138,9 @@ Before you delete a table or a column, search the code for its name as well.
 - Names of tables, columns or classes that come from a request, a configuration or a database.
 - Branches: an API lists the tables of all of them, unless the condition compares fixed texts.
 - **In the answer** is not complete: rows that are regrouped or rebuilt on the way are not always followed.
-- Which code of `vendor` runs. Routes and queries of packages are not read, apart from those above. Livewire, Filament and Blade views
-  are not followed either.
+- Which code of `vendor` runs. Routes and queries of packages are not read, apart from those above. Filament is not followed
+  either.
+- What the actions of a Livewire component do, as with `wire:click`. What it does when it is shown is followed.
 - `created_at` and `updated_at`, which Eloquent sets by itself, are not listed as changed. The own key of a table
   is not listed when only a relation needs it.
 - `remember_token` and a new hash of the password, which Laravel can write by itself at login and logout.
@@ -152,7 +154,7 @@ Before you delete a table or a column, search the code for its name as well.
 
 Each of these runs with `npm test` or `npm run bench`, so you can check it.
 
-- Over 380 small projects ask one question each, such as "which tables does a query inside `whereIn` read?". The
+- Over 800 small projects ask one question each, such as "which tables does a query inside `whereIn` read?". The
   expected answers were worked out from the PHP, not copied from the output.
 - The benchmark makes projects whose right answer is known, with a repository, a service, a job and five APIs for
   each model. Read and changed columns have to match exactly:
