@@ -79,9 +79,35 @@ function usualConnection(project: Project): string | null {
   return name === "sqlite" ? null : name; // what a new project says, and what nobody changes in .env.example
 }
 
+/** Whether a migration takes this way, when the condition asks for the kind of database, as in
+ * DB::getDriverName() === "sqlite". Null when it asks for something else. */
+function onDriver(test: Node, driver: string, vars: Map<string, Node>): boolean | null {
+  if (test?.kind === "unary" && test.type === "!") { const held = onDriver(test.what, driver, vars); return held === null ? null : !held; }
+  if (test?.kind === "bin" && (test.type === "||" || test.type === "&&")) {
+    const sides = [test.left, test.right].map((side) => onDriver(side, driver, vars)), decides = test.type === "||";
+    return sides.includes(decides) ? decides : sides.includes(null) ? null : !decides;
+  }
+  const asks = (n: Node): boolean => (n?.kind === "variable" ? asks(vars.get(n.name)) : n?.kind === "call" && text(n.what.offset) === "getDriverName");
+  if (test?.kind === "bin" && /^[!=]==?$/.test(test.type)) {
+    const [asked, name] = asks(test.left) ? [true, test.right] : [asks(test.right), test.left];
+    return asked && isString(name) ? (name.value === driver) === test.type.startsWith("=") : null;
+  }
+  if (test?.kind === "call" && text(test.what) === "in_array" && asks(args(test)[0]) && args(test)[1]?.kind === "array") return strings(args(test)[1]).includes(driver);
+  return null;
+}
+
+/** The part of a condition on the kind of database that is taken, and whether it leaves. Null for any other node. */
+function wayOf(node: Node, driver: string, vars: Map<string, Node>): { body: Node; leaves: boolean } | null {
+  const holds = node?.kind === "if" ? onDriver(node.test, driver, vars) : null;
+  if (holds === null) return null;
+  const body = holds ? node.body : node.alternate, last = body?.kind === "block" ? body.children.at(-1) : body;
+  return { body, leaves: last?.kind === "return" };
+}
+
 export function readSchema(project: Project): { tables: Tables; problems: Problem[] } {
   const tables = new Tables(), problems: Problem[] = [];
   tables.usual = usualConnection(project);
+  const driver = /^(mariadb|pgsql|sqlsrv)$/.exec(tables.usual ?? "")?.[0] ?? "mysql"; // SQLite is for tests in most projects, and makes the same tables in another way
   const plain = (sql: string, connection: string, file: string, line: number) => {
     for (const change of readDdl(sql)) {
       const key = tables.key(change.table, connection);
@@ -111,7 +137,9 @@ export function readSchema(project: Project): { tables: Tables; problems: Proble
       const self = klass.name ? [...project.classes.values()].find((k) => k.node === klass)?.name ?? null : project.unnamed(file, klass);
       const visit = (node: Node, vars: Map<string, Node>): void => {
         if (!node || typeof node !== "object") return;
-        if (Array.isArray(node)) { for (const child of node) visit(child, vars); return; }
+        if (Array.isArray(node)) { for (const child of node) { visit(child, vars); if (wayOf(child, driver, vars)?.leaves) return; } return; }
+        const way = wayOf(node, driver, vars);
+        if (way) { visit(way.body, vars); return; }
         const say = (n: Node) => project.literal(file, n, vars, self);
         if (node.kind === "assign" && node.left.kind === "variable") vars.set(node.left.name, node.right);
         if (node.kind === "foreach") { // also over $this->tables, or over what $this->tables() returns
@@ -151,7 +179,7 @@ export function readSchema(project: Project): { tables: Tables; problems: Proble
             }
             if (verb === "dropColumns") for (const n of given.slice(1).flatMap(strings)) table?.columns.delete(n);
             if ((verb === "create" || verb === "table") && (build?.kind === "closure" || build?.kind === "arrowfunc")) {
-              if (table) { const next = blueprint(project, table, build, vars, problems, file, self); if (next) retitle(next, table, key); }
+              if (table) { const next = blueprint(project, table, build, vars, problems, file, self, driver); if (next) retitle(next, table, key); }
               else problems.push({ text: `Schema::table changes ${name}, which no migration creates`, file: file.path, line });
             }
             return;
@@ -187,7 +215,7 @@ function rounds(node: Node, vars: Map<string, Node>): Map<string, Node>[] {
 
 const renamed = (columns: Map<string, Column>, from: string, to: string): Map<string, Column> => new Map([...columns].map(([key, column]) => (key === from ? [to, { ...column, name: to }] : [key, column])));
 
-function blueprint(project: Project, table: Table, closure: Node, vars: Map<string, Node>, problems: Problem[], file: File, self: string | null): string | null {
+function blueprint(project: Project, table: Table, closure: Node, vars: Map<string, Node>, problems: Problem[], file: File, self: string | null, driver: string): string | null {
   let next: string | null = null; // $table->rename("posts")
   const variable = text(closure.arguments[0]?.name);
   const names = (list: Node[], inner: Map<string, Node>) => list.flatMap((n) => (n?.kind === "array" ? n.items.map((i: Node) => i?.value) : [n])).map((n) => project.literal(file, n, inner, self)).filter((n) => n !== null);
@@ -196,6 +224,8 @@ function blueprint(project: Project, table: Table, closure: Node, vars: Map<stri
   const visit = function* (node: Node, inner: Map<string, Node>): Generator<[Node, Map<string, Node>]> {
     if (!node || typeof node !== "object") return;
     if (Array.isArray(node)) { for (const child of node) yield* visit(child, inner); return; }
+    const way = wayOf(node, driver, inner);
+    if (way) { yield* visit(way.body, inner); return; }
     if (node.kind === "foreach") { for (const round of rounds(node, inner)) { seen.clear(); yield* visit(node.body, round); } return; }
     if (node.kind) yield [node, inner];
     for (const [key, value] of Object.entries(node)) if (key !== "loc" && value && typeof value === "object") yield* visit(value, inner);
@@ -318,7 +348,15 @@ function observed(project: Project, klass: Klass): string[] {
     .flatMap((a: Node) => [...walk(a.args)]).filter((n: Node) => n.kind === "staticlookup").map((n: Node) => project.resolve(klass.file, n.what));
 }
 
-function relation(project: Project, klass: Klass, name: string, method: Node, models: Map<string, Model>, own: Model): Relation | null {
+/** What runs a query, so that a method with it at the end gives rows or numbers and no relation. */
+const RUNS = /^(get|all|first|find|sole|value|pluck|count|sum|avg|average|max|min|exists|doesntExist|isEmpty|isNotEmpty|contains|paginate|simplePaginate|cursorPaginate|cursor|lazy|each|chunk|create|save|insert|update|delete|forceDelete|restore|sync|attach|detach|toggle|touch|associate|dissociate|increment|decrement|is|isNot|map|filter|to[A-Z])/;
+
+function relation(project: Project, klass: Klass, name: string, method: Node, models: Map<string, Model>, own: Model, open: Node[] = []): Relation | null {
+  const last = [...walk(method.body)].filter((n) => n.kind === "return").at(-1)?.expr, base = last?.kind === "call" ? chain(last) : null;
+  if (base?.root?.kind === "variable" && base.root.name === "this" && base.calls[0] && !RELATIONS.has(base.calls[0].name) && !open.includes(method) && !RUNS.test(base.calls.at(-1)!.name)) { // return $this->comments()->where("live", 1)
+    const other = project.method(own.klass.name, base.calls[0].name), found = other && relation(project, other.owner, base.calls[0].name, other.node, models, own, [...open, method]);
+    if (found) return { ...found, name };
+  }
   for (const node of walk(method.body)) {
     if (node.kind !== "call") continue;
     const { root, calls } = chain(node), first = calls[0];
