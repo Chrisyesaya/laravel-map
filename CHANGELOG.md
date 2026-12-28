@@ -125,6 +125,8 @@ Found in Krayin, Pterodactyl and OpnForm:
   that cannot be read says *Not certain*. PAGES
 - Arguments by name in another order than the parameters, as in `new Report(user: $user, post: $post)`, a static method, a
   function or a job: the values were taken for the wrong parameters.
+- Columns that are only named: `isDirty('status')`, `wasChanged()`, `getRawOriginal()`, `getAttributes()['title']`, `trashed()`, and
+  `partition()`, `every()`, `sole()`, `duplicates()`, `median()` and `doesntContain()` of a list.
 - What middleware changes in a table that the API uses itself was only in the steps. It is now also in `--json`, as `before`, and
   the page of a table counts it.
 - Groups of a list of objects, as in `$tickets->groupBy('order')->map(...)`, are followed into the methods of these objects.

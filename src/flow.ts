@@ -2865,7 +2865,7 @@ export class Tracer {
       }
       if (name === "crossJoin") return listed({ is: "array", keys: null, items: new Map(), list: [item, ...given.map((a) => this.element(this.eval(a, scope)))] });
       if (item.is === "model" || item.is === "row") { // $posts->sortBy("views"), ->where("status", 1), ->pluck("user.name")
-        const by = NUMBER.has(name) || (name === "implode" && isString(given[0])) || /^(where\w*|firstWhere|sortBy|sortByDesc|groupBy|keyBy|unique|countBy|select)$/.test(name) || (name === "contains" && given.length > 1) ? isString(given[0]) || !NUMBER.has(name) ? given.slice(0, name === "pluck" ? 2 : 1).flatMap((a) => (this.callable(a, scope) ? [] : this.words(a, scope))) : [] : [];
+        const by = NUMBER.has(name) || (name === "implode" && isString(given[0])) || /^(where\w*|firstWhere|sortBy|sortByDesc|groupBy|keyBy|unique|countBy|select|partition|every|sole|duplicates|median|mode)$/.test(name) || (/^(contains(Strict|OneItem)?|doesntContain(Strict)?|some)$/.test(name) && given.length > 1) ? isString(given[0]) || !NUMBER.has(name) ? given.slice(0, name === "pluck" ? 2 : 1).flatMap((a) => (this.callable(a, scope) ? [] : this.words(a, scope))) : [] : [];
         for (const one of by) if (/^[\w.*]+$/.test(one)) this.path(item, one, scope, node);
       }
       if (name === "loadMorph" && owner.is === "models") {
@@ -3053,7 +3053,14 @@ export class Tracer {
       case "getQualifiedKeyName": return { is: "text", value: `${model.table}.${model.key}` };
       case "getMorphClass": return { is: "text", value: snake(model.klass.short) }; // stands for the name, which often becomes part of an alias
       case "getRelationValue": return either(this.words(given[0], scope).map((k) => this.property(owner, k, scope, node)));
-      case "getAttribute": case "getOriginal": case "only": { const refs = given.flatMap((a) => this.words(a, scope)).map((k) => this.property(owner, k, scope, node)); return merged(refs); }
+      case "trashed": if (model.softDeletes) this.use(model.table, "read", ["deleted_at"]); return OTHER;
+      case "isDirty": case "isClean": case "wasChanged": { // they name columns, but give no value of them
+        for (const column of given.flatMap((a) => this.words(a, scope))) if (this.tables.get(model.table)?.columns.has(column)) this.use(model.table, "read", [column]);
+        return OTHER;
+      }
+      case "getAttributes": case "getRawOriginal": case "getChanges": case "getDirty": case "getPrevious": if (!given.length) return owner; // [...]["title"] is read from it
+      // falls through
+      case "getAttribute": case "getAttributeValue": case "getOriginal": case "offsetGet": case "only": { if (!given.length) return owner; const refs = given.flatMap((a) => this.words(a, scope)).map((k) => this.property(owner, k, scope, node)); return merged(refs); }
       case "newInstance": { const first = given[0] && this.eval(given[0], scope); return { ...one(model), pending: new Set(first?.is === "array" ? first.keys ?? [] : []), bound: "new" }; }
       case "replicate": return { ...owner, bound: "new", pending: new Set([...(this.tables.get(model.table)?.columns.keys() ?? [])].filter((c) => c !== model.key)) };
       default:
