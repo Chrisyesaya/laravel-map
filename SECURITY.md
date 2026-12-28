@@ -26,4 +26,5 @@ full path of the project is written into the page only with `--links`.
 ## Dependencies
 
 The released extension contains one other package, [php-parser](https://github.com/glayzzle/php-parser). CI checks it
-for known weaknesses on every change.
+for known weaknesses on every change, [Trivy](.github/workflows/security.yml) checks all packages every day, and
+[CodeQL](.github/workflows/codeql.yml) looks at the code itself.
