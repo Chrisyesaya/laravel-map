@@ -12,7 +12,7 @@ export interface Table { name: string; columns: Map<string, Column>; file: strin
   inferred?: boolean;
   /** The connection when it is not the usual one, and the database or schema when the code names it. */
   connection: string; path: string }
-export interface Relation { name: string; kind: string; model: string; pivot: string | null; keys: string[]; many: boolean;
+export interface Relation { name: string; kind: string; model: string; pivot: string | null; keys: string[]; many: boolean; /** The column on the other side, when it is not the key of the table. */ other?: string;
   /** hasManyThrough: the table between the two, with its keys. */
   through?: { table: string; keys: string[] } }
 export interface Model { klass: Klass; hidden: string[]; table: string; key: string; fillable: string[]; guarded: string[] | null; softDeletes: boolean; relations: Map<string, Relation>; observers: string[]; connection: string;
@@ -136,14 +136,20 @@ export function readSchema(project: Project): { tables: Tables; problems: Proble
             const [name, ...place] = written.split(".").reverse(), key = tables.key(name, connection, place.reverse().join("."));
             if (verb === "create") tables.set(key, { name: key, columns: new Map(), file: file.path, line, connection: connection === tables.usual ? "" : connection, path: place.join(".") });
             if (verb === "drop" || verb === "dropIfExists") tables.delete(key);
+            const retitle = (next: string, table: Table, before: string) => { // foreign keys follow the table
+              tables.delete(before);
+              table.name = tables.key(next, connection);
+              tables.set(table.name, table);
+              for (const one of tables.values()) for (const c of one.columns.values()) if (c.references?.table === before) c.references = { ...c.references, table: table.name };
+            };
             const table = tables.get(key), build = given.at(-1);
             if (verb === "rename") {
               const next = say(given[1]);
-              if (next && table) { tables.delete(key); table.name = tables.key(next, connection); tables.set(table.name, table); }
+              if (next && table) retitle(next, table, key);
             }
             if (verb === "dropColumns") for (const n of given.slice(1).flatMap(strings)) table?.columns.delete(n);
             if ((verb === "create" || verb === "table") && (build?.kind === "closure" || build?.kind === "arrowfunc")) {
-              if (table) blueprint(project, table, build, vars, problems, file, self);
+              if (table) { const next = blueprint(project, table, build, vars, problems, file, self); if (next) retitle(next, table, key); }
               else problems.push({ text: `Schema::table changes ${name}, which no migration creates`, file: file.path, line });
             }
             return;
@@ -179,7 +185,8 @@ function rounds(node: Node, vars: Map<string, Node>): Map<string, Node>[] {
 
 const renamed = (columns: Map<string, Column>, from: string, to: string): Map<string, Column> => new Map([...columns].map(([key, column]) => (key === from ? [to, { ...column, name: to }] : [key, column])));
 
-function blueprint(project: Project, table: Table, closure: Node, vars: Map<string, Node>, problems: Problem[], file: File, self: string | null): void {
+function blueprint(project: Project, table: Table, closure: Node, vars: Map<string, Node>, problems: Problem[], file: File, self: string | null): string | null {
+  let next: string | null = null; // $table->rename("posts")
   const variable = text(closure.arguments[0]?.name);
   const names = (list: Node[], inner: Map<string, Node>) => list.flatMap((n) => (n?.kind === "array" ? n.items.map((i: Node) => i?.value) : [n])).map((n) => project.literal(file, n, inner, self)).filter((n) => n !== null);
   const add = (name: string, type: string, nullable = false) => table.columns.set(name, { name, type, nullable, references: null });
@@ -204,6 +211,7 @@ function blueprint(project: Project, table: Table, closure: Node, vars: Map<stri
     const model = verb === "foreignIdFor" || verb === "dropForeignIdFor" ? project.literal(file, given[0], inner, self) : null;
     if (verb === "timestamps" || verb === "nullableTimestamps" || verb === "timestampsTz") { add("created_at", "timestamp", true); add("updated_at", "timestamp", true); }
     else if (verb === "softDeletes" || verb === "softDeletesTz") add(first ?? "deleted_at", "timestamp", true);
+    else if (verb === "rename" && first) next = first;
     else if (verb === "rememberToken") add("remember_token", "string", true);
     else if (/morphs$/i.test(verb) && !verb.startsWith("drop") && first) { add(`${first}_type`, "string", /nullable/.test(verb)); add(`${first}_id`, "bigint", /nullable/.test(verb)); }
     else if (verb === "renameColumn" && first && names([given[1]], inner).length) table.columns = renamed(table.columns, first, names([given[1]], inner)[0]);
@@ -231,6 +239,7 @@ function blueprint(project: Project, table: Table, closure: Node, vars: Map<stri
       }
     }
   }
+  return next;
 }
 
 // -- models --------------------------------------------------------------------------
@@ -330,7 +339,7 @@ function relation(project: Project, klass: Klass, name: string, method: Node, mo
     }
     if (first.name === "morphTo") { const morph = written[0] || snake(name); return { ...base, keys: [written[1] || `${morph}_type`, written[2] || `${morph}_id`] }; }
     if (first.name.startsWith("morph")) return { ...base, keys: [written[2] || `${written[1]}_type`, written[3] || `${written[1]}_id`] };
-    return { ...base, keys: [written[1] || (first.name === "belongsTo" ? `${snake(name)}_id` : mine)] };
+    return { ...base, ...(written[2] ? { other: written[2] } : {}), keys: [written[1] || (first.name === "belongsTo" ? `${snake(name)}_id` : mine)] };
   }
   return null;
 }
@@ -339,7 +348,7 @@ function relation(project: Project, klass: Klass, name: string, method: Node, mo
 const ORDER: Record<string, string[]> = { belongsToMany: ["related", "table", "foreignPivotKey", "relatedPivotKey"], morphToMany: ["related", "name", "table", "foreignPivotKey", "relatedPivotKey"], morphedByMany: ["related", "name", "table", "foreignPivotKey", "relatedPivotKey"],
   hasManyThrough: ["related", "through", "firstKey", "secondKey", "localKey", "secondLocalKey"], hasOneThrough: ["related", "through", "firstKey", "secondKey", "localKey", "secondLocalKey"], morphTo: ["name", "type", "id"], morphOne: ["related", "name", "type", "id"], morphMany: ["related", "name", "type", "id"] };
 function ordered(call: Node, name: string): Node[] {
-  const result: Node[] = [], order = ORDER[name] ?? ["related", "foreignKey"];
+  const result: Node[] = [], order = ORDER[name] ?? ["related", "foreignKey", name === "belongsTo" ? "ownerKey" : "localKey"];
   call.arguments.forEach((a: Node, i: number) => { if (a.kind !== "namedargument") result[i] = a; else if (order.includes(a.name)) result[order.indexOf(a.name)] = a.value; });
   return Array.from(result);
 }
