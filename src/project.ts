@@ -1,4 +1,5 @@
 // Reads the PHP files of a Laravel project. Nothing in them is executed.
+import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { join, posix, relative, resolve } from "node:path";
 import phpParser from "php-parser";
@@ -68,6 +69,16 @@ export class Project {
   /** Files that could not be read, with the reason. They are reported, not ignored. */
   broken: { path: string; reason: string }[] = [];
 
+  private readonly hash = createHash("sha256");
+  /** The text of a file of the project. Everything that the map is made from is read here. */
+  read(path: string): string {
+    const source = readFileSync(path, "utf8");
+    this.hash.update(`${local(this.root, path)}\0${source.length}\0${source}`);
+    return source;
+  }
+  /** The same as long as nothing that was read so far has changed. */
+  digest(): string { return this.hash.copy().update(JSON.stringify(this.broken)).digest("hex"); }
+
   constructor(root: string) {
     this.root = root;
     if (!existsSync(join(root, "routes")) || !existsSync(join(root, "composer.json"))) {
@@ -82,7 +93,7 @@ export class Project {
   /** Folders and files that composer.json loads, such as "domain/" or "helpers.php". */
   private autoloaded(): string[] {
     let composer: { autoload?: Record<string, unknown> };
-    try { composer = JSON.parse(readFileSync(join(this.root, "composer.json"), "utf8")); } catch (error) {
+    try { composer = JSON.parse(this.read(join(this.root, "composer.json"))); } catch (error) {
       this.broken.push({ path: "composer.json", reason: (error as Error).message });
       return [];
     }
@@ -162,7 +173,7 @@ export class Project {
     if (this.seen.has(place)) return; // a folder can be named twice, for example "app" and "app/Domain"
     this.seen.add(place);
     let source: string, tree: Node;
-    try { source = readFileSync(path, "utf8"); tree = parser.parseCode(source, place); } catch (error) {
+    try { source = this.read(path); tree = parser.parseCode(source, place); } catch (error) {
       this.broken.push({ path: place, reason: (error as { code?: string }).code ?? (error as Error).message }); // messages of the system have the whole path
       return;
     }

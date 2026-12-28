@@ -104,6 +104,8 @@ Found in Koel, Monica, BookStack, Crater and Firefly III:
 
 - Very large projects are read in less time: Invoice Ninja, the largest that was tried, in 205 seconds instead of 334 on the
   same machine, while more of it is followed.
+- In VS Code, saving a file that does not change the map, such as a test, a view or one without a change, no longer follows
+  every API again. In Snipe-IT that takes 3 seconds instead of 17, in the background.
 - Places in middleware and in constructors of controllers that are not certain are listed once, and no longer counted for
   every API behind them. In `--json` they are `guards`, and `unsureBefore` is their number for one API.
 - `--json` writes one API on each line, and the steps of a repeated helper once.

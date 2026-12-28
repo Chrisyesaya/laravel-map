@@ -17,8 +17,10 @@ export interface Result { project: string; apis: Api[]; problems: Problem[]; gon
   /** Places in middleware and constructors of controllers that are not certain, each once, with the number of APIs behind it. */ guards: { text: string; file: string; line: number; apis: number }[];
   tables: { name: string; model: string | null; inferred: boolean; place: string; columns: { name: string; type: string; nullable: boolean; references: Reference | null }[] }[] }
 
-export function analyze(root: string, name: string, remember = true, /** Called before each API, with the number that is done. */ progress: (done: number, all: number) => void = () => {}, /** The tables before a change. What is gone since then is looked for in the code. */ before: Table[] = []): Result {
+export function analyze(root: string, name: string, remember = true, /** Called before each API, with the number that is done. */ progress: (done: number, all: number) => void = () => {}, /** The tables before a change. What is gone since then is looked for in the code. */ before: Table[] = [],
+  /** Called when everything is read and nothing is followed yet, which is most of the work. The text is the same as long as the map would be. Throw here to stop. */ prepared: (digest: string) => void = () => {}): Result {
   const project = new Project(root), schema = readSchema(project), models = readModels(project), routes = readRoutes(project);
+  prepared(project.digest());
   // Code that still names a table or a column that is gone can only be seen when the tracer knows them. They are put back
   // for that, and taken out of the result.
   const missing = new Set<string>(), lost = (table: string, column = "") => missing.has(`${table}.`) || missing.has(`${table}.${column}`);

@@ -1,5 +1,5 @@
 // Tables from the migrations, models with their relations, and routes.
-import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, readdirSync, realpathSync } from "node:fs";
 import { join as path, posix, relative } from "node:path";
 import { args, chain, isString, plural, singular, snake, strings, studly, text, walk } from "./project.ts";
 import { readDdl } from "./sql.ts";
@@ -73,15 +73,15 @@ export class Tables extends Map<string, Table> {
 }
 
 /** The usual connection, from .env.example or config/database.php. The file .env is never read: it holds passwords. */
-function usualConnection(root: string): string | null {
-  const read = (name: string) => { const file = path(root, name); return existsSync(file) ? readFileSync(file, "utf8") : ""; };
+function usualConnection(project: Project): string | null {
+  const read = (name: string) => { const file = path(project.root, name); return existsSync(file) ? project.read(file) : ""; };
   const name = /^\s*DB_CONNECTION\s*=\s*["']?([\w-]+)/m.exec(read(".env.example"))?.[1] ?? /['"]default['"]\s*=>\s*(?:env\(\s*['"]\w+['"]\s*,\s*)?['"]([\w-]+)['"]/.exec(read("config/database.php"))?.[1] ?? null;
   return name === "sqlite" ? null : name; // what a new project says, and what nobody changes in .env.example
 }
 
 export function readSchema(project: Project): { tables: Tables; problems: Problem[] } {
   const tables = new Tables(), problems: Problem[] = [];
-  tables.usual = usualConnection(project.root);
+  tables.usual = usualConnection(project);
   const plain = (sql: string, connection: string, file: string, line: number) => {
     for (const change of readDdl(sql)) {
       const key = tables.key(change.table, connection);
@@ -98,7 +98,7 @@ export function readSchema(project: Project): { tables: Tables; problems: Proble
   // "php artisan schema:dump" replaces old migrations by a file with SQL
   const dumps = path(project.root, "database/schema");
   for (const name of existsSync(dumps) ? readdirSync(dumps).sort() : []) {
-    if (/\.(sql|dump)$/.test(name)) plain(readFileSync(path(dumps, name), "utf8"), "", `database/schema/${name}`, 1);
+    if (/\.(sql|dump)$/.test(name)) plain(project.read(path(dumps, name)), "", `database/schema/${name}`, 1);
   }
   for (const file of project.files.filter((f) => f.path.startsWith("database/migrations/") || /\/[Mm]igrations\//.test(f.path))) {
     for (const klass of walk(file.tree)) {
@@ -168,7 +168,7 @@ function stored(project: Project, node: Node, say: (n: Node) => string | null): 
   if (node?.kind !== "call" || !["file_get_contents", "get"].includes(text(node.what.offset ?? node.what))) return null;
   const place = say(args(node)[0]), full = place && path(project.root, place.startsWith(project.root) ? place.slice(project.root.length) : place);
   if (!full || !/\.(sql|dump)$/.test(full) || !existsSync(full) || relative(realpathSync(project.root), realpathSync(full)).startsWith("..")) return null; // nor through a link
-  return readFileSync(full, "utf8");
+  return project.read(full);
 }
 
 /** The variables in each round of a loop over a list that is written out. */
