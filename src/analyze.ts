@@ -57,7 +57,7 @@ export function analyze(root: string, name: string, remember = true, /** Called 
       const before = doubts(flow.steps.slice(0, flow.guards));
       for (const [key, { text, file, line }] of before) { const one = known.get(key); if (one) one.apis++; else { const made = { text, file, line, apis: 1 }; known.set(key, made); guards.push(made); } }
       const unsure = doubts(flow.steps.slice(flow.guards)).size;
-      const method = handler.kind === "method" ? project.method(handler.klass, handler.method) : null;
+      const method = handler.kind === "method" ? project.method(handler.klass, handler.method) ?? project.method(handler.klass, "__call") : null;
       return { target: method ? { file: method.owner.file.path, line: method.node.loc.start.line } : null, id: `${route.method} ${route.uri}`, method: route.method, uri: route.uri, middleware: route.middleware, file: route.file.path, line: route.line,
         handler: handler.kind === "method" ? `${handler.klass.split("\\").at(-1)}@${handler.method}` : handler.kind === "closure" ? "closure" : handler.text,
         steps: flow.steps, state: failed ? "failed" : flow.cut ? "cut" : unsure ? "uncertain" : handler.kind === "method" && !method ? "missing" : "complete", unsure, unsureBefore: before.size, before: flow.guards,
