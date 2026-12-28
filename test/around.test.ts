@@ -81,3 +81,8 @@ test("a relation of something that is not known", () => {
   assert.deepEqual(texts("$t = session()->get('t'); foreach ($t['post']->comments as $c) { $c->body; } return 1;"), ["$t['post']->comments may load a relation, but it is not clear what $t['post'] is"]);
   assert.deepEqual(texts("$t = session()->get('t'); return $t->title;"), []);
 });
+
+test("groups of objects are lists of objects", () => {
+  const files = { "app/D.php": "class D { public function go() { return DB::table('tags')->get(); } }", "app/S.php": "class S {\n/** @param Collection<int, \\App\\D> $l */\npublic function a(\\Illuminate\\Support\\Collection $l) { return $l->groupBy('x')->map(fn ($group) => $group->first()->go()); } }" };
+  for (const list of ["unknown()", "collect([new \\App\\D])"]) assert.equal(show(api(`return app(\\App\\S::class)->a(${list});`, files)), "tags");
+});

@@ -2618,7 +2618,7 @@ export class Tracer {
         const held = owner.is === "array" && isString(given[0]) ? owner.items.get(given[0].value) : undefined;
         return held ?? (given[1] ? either([item, this.callable(given[1], scope) ?? this.eval(given[1], scope)]) : item);
       }
-      if (/^(chunk|split|splitIn|partition|sliding|chunkWhile|groupBy)$/.test(name) && owner.is !== "array") return { is: "array", keys: null, items: new Map(), each: owner }; // lists of lists
+      if (/^(chunk|split|splitIn|partition|sliding|chunkWhile|groupBy)$/.test(name) && (owner.is !== "array" || ((owner.each ?? owner.list?.[0])?.is === "object" && !owner.items.size))) return { is: "array", keys: null, items: new Map(), each: owner }; // lists of lists
       if (name === "flatMap") mapped = this.each(mapped, (one) => (one.is === "models" || one.is === "array" || (one.is === "row" && one.many) ? this.element(one) : one)); // the lists become one list
       if (name === "map" || name === "transform" || name === "flatMap" || name === "mapWithKeys" || name === "mapInto" || name === "through") return { is: "array", keys: null, items: new Map(), each: mapped };
       return SAME.has(name) || /^(each|where.*|chunk|split|splitIn|partition|skip|slice|take|takeWhile|takeUntil|skipWhile|skipUntil|ensure|select|shuffle|nth|forPage|diff|intersect|duplicates|only|except|sliding|zip|pad|dedupe|getCollection|setCollection|items|withQueryString|appends|through|tap|pipe|when|unless|getIterator|lazy|remember|eager|values|collapse|flatten|sole|toBase|find|get|pull)$/.test(name) ? owner : item.is === "model" && !COUNTS.test(name) ? UNKNOWN : OTHER;

@@ -118,6 +118,7 @@ Found in Krayin, Pterodactyl and OpnForm:
   word.
 - Types in comments, `/** @var Post $post */` and `@param Collection<int, Post> $posts`, are used where the code itself does
   not tell. Where the code tells something else, the code counts.
+- Groups of a list of objects, as in `$tickets->groupBy('order')->map(...)`, are followed into the methods of these objects.
 - Observers and functions at a change of a row that were registered in any way but the plainest: `$observers` of a service
   provider, a loop over models, `Post::created(...)` outside the model, `static::created([static::class, 'log'])`,
   `registerModelEvent()` and others. **They were left out without a word.** In Pelican this hid the activity log of 22
