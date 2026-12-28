@@ -35,3 +35,17 @@ test("a method of a trait of Laravel under another name", () => {
     "app/Policies/PostPolicy.php": "class PostPolicy { public function edit(User $u, Post $p) { return Tag::where('name', $u->name)->exists(); } }" };
   assert.equal(show(api("return $request->user()->can('edit', Post::first()) ? 1 : 2;", files)), "posts | tags r:name | users r:name");
 });
+
+const DOMAIN = {
+  "app/Domain/Notes.php": "class Notes { const PLURAL = 'comments'; public function getStatus() { return 1; } }",
+  "app/Http/Resources/R.php": "class R extends \\Illuminate\\Http\\Resources\\Json\\JsonResource { public function toArray($r) { return []; } }",
+  "app/Relationship.php": "class Relationship { public function __construct(private string $of, private ?string $name = null) {} public function name() { return $this->name ?? $this->of::PLURAL; } }",
+};
+const KNOWN: [title: string, body: string, expected: string][] = [
+  ["a constant of a class in a variable", "$c = \\App\\Domain\\Notes::class; return Post::with($c::PLURAL)->get();", "comments r:post_id | posts"],
+  ["a constant of a class in a property", "return Post::with((new \\App\\Relationship(\\App\\Domain\\Notes::class))->name())->get();", "comments r:post_id | posts"],
+  ["the answer of a resource around an object", "return (new \\App\\Http\\Resources\\R(new \\App\\Domain\\Notes))->response()->setStatusCode(201)->header('a', 'b');", ""],
+  ["a lock of PostgreSQL", "DB::selectOne(\"SELECT pg_try_advisory_xact_lock(hashtext('x'), ?) AS locked\", [1]); return 1;", ""],
+  ["withPivot() where a relation is loaded", "return Post::with(['tags' => fn ($q) => $q->select('tags.name')->withPivot('role')->wherePivot('tag_id', 1)])->get();", "post_tag r:post_id,tag_id | posts | tags r:id,name"],
+];
+for (const [title, body, expected] of KNOWN) test(title, () => assert.equal(show(api(body, DOMAIN)), expected));

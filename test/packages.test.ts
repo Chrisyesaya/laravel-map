@@ -224,3 +224,28 @@ const KEPT_BY: [title: string, files: Record<string, string>, body: string, expe
   ["Passport: the model that it is told to use", {}, "\\Laravel\\Passport\\Passport::token()->newQuery()->where('user_id', 1)->update(['revoked' => true]); return 1;", "oauth_access_tokens r:user_id w:revoked"],
 ];
 for (const [title, files, body, expected] of KEPT_BY) test(title, () => assert.equal(show(api(body.replaceAll("Thing::", "\\App\\Models\\Thing::"), files)), expected));
+
+const GUARDS: [title: string, driver: string, brand: string, middleware: string, expected: string][] = [
+  ["Sanctum looks up its token, and notes when", "session", "Sanctum", "auth:sanctum", "personal_access_tokens r:expires_at,id,token w:last_used_at"],
+  ["a guard under another name, whose driver is Sanctum", "sanctum", "Sanctum", "auth:api", "personal_access_tokens r:expires_at,id,token w:last_used_at"],
+  ["Passport looks up the client and the token", "passport", "Passport", "auth:api", "oauth_clients r:id,revoked w: | oauth_access_tokens r:id,revoked w:"],
+  ["a session asks for no token", "session", "Sanctum", "auth:web", ""],
+];
+for (const [title, driver, brand, middleware, expected] of GUARDS) test(title, () => {
+  const one = api("return 1;", {
+    "config/auth.php": `return ['defaults' => ['guard' => 'web'], 'guards' => ['web' => ['driver' => 'session', 'provider' => 'users'], 'api' => ['driver' => '${driver}', 'provider' => 'users']], 'providers' => ['users' => ['driver' => 'eloquent', 'model' => \\App\\Models\\User::class]]];`,
+    "app/Models/User.php": `class User extends \\Illuminate\\Foundation\\Auth\\User { use \\Laravel\\${brand}\\HasApiTokens; }`,
+    "routes/api.php": `Route::get('/x', [\\App\\Http\\Controllers\\XController::class, 'x'])->middleware('${middleware}');`,
+  });
+  assert.equal(one.tables.map((t) => `${t.name} r:${t.read} w:${t.write}`).join(" | "), expected);
+  assert.ok(one.tables.every((t) => t.middleware));
+  assert.equal(one.state, "complete");
+});
+
+test("a resource in a folder names only itself in the address", () => {
+  const { apis } = project({
+    "routes/web.php": "Route::resource('admin/api-tokens', \\App\\Http\\Controllers\\XController::class)->only('show'); Route::resource('a/posts.comments', \\App\\Http\\Controllers\\XController::class)->only('show');",
+    "app/Http/Controllers/XController.php": "class XController { public function show($a) { return 1; } }",
+  });
+  assert.deepEqual(apis.map((a) => a.uri), ["/admin/api-tokens/{api_token}", "/a/posts/{post}/comments/{comment}"]);
+});
