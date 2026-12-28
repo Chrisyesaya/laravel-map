@@ -5,6 +5,7 @@
 import { createHash } from "node:crypto";
 import { args, chain, isString, plural, snake, strings, studly, text, walk } from "./project.ts";
 import type { File, Klass, Node, Project } from "./project.ts";
+import { rounds } from "./hooks.ts";
 import { HOLE, readSql } from "./sql.ts";
 import type { Ref } from "./sql.ts";
 import { Tables } from "./schema.ts";
@@ -172,7 +173,7 @@ const KINDS = 8;
  * counts as doing the same again, whatever it is given, so that every method is still followed once. */
 /** What a call has done, to do it again without following it. */
 type Known = { /** Only the same for an API with these models in its address. */ address?: string; steps: Step[]; usage: Map<string, Usage>; result: Value; waiting: Map<Node, { file: File; line: number }>; ran: Set<Node>; /** It returned $this. */ itself?: boolean; /** What it wrote into its own object. */ after?: Map<string, Value>; /** The static properties it set. */ wrote?: Map<string, Value> };
-const LOGIN = /^(logout|logoutCurrentDevice|logoutOtherDevices|attempt|attemptWhen|validate|once|loginUsingId|onceUsingId|sendResetLink|reset)$/;
+const LOGIN = /^(login|logout|logoutCurrentDevice|logoutOtherDevices|attempt|attemptWhen|validate|once|loginUsingId|onceUsingId|sendResetLink|reset)$/;
 const CALLS = 5000;
 const CUT = `This API makes more than ${CALLS} calls. After those, a method that was already followed counts as doing the same again, also when it is given something else`;
 
@@ -206,7 +207,7 @@ export class Tracer {
   /** Listeners of names with "*" in them. */
   private wild: { pattern: string; fits: RegExp; run: string | Value }[] = [];
   /** Places that listen to an event whose name cannot be known. */
-  private loose: { file: string; line: number }[] = [];
+  private loose: { file: string; line: number; /** The events, when those are known. */ names: string[] | null }[] = [];
   private gates = new Map<string, Value>();
   /** What Gate::before() and Gate::after() run at every check. */
   private always: Value[] = [];
@@ -276,23 +277,25 @@ export class Tracer {
   private readProviders(): void {
     for (const file of this.project.files) {
       const seen = new Set<Node>();
+      let ways: ReturnType<typeof rounds> | undefined;
+      const loops = () => (ways ??= rounds(this.project, file, [...this.project.classes.values()].find((k) => k.file === file)?.name ?? null, file.tree));
       for (const node of walk(file.tree)) {
         if (node.kind === "foreach" && node.source.kind === "propertylookup" && node.source.what.name === "this" && text(node.source.offset) === "listen") { // $listen is read below
           for (const call of walk(node.body)) if (call.kind === "call" && text(call.what.offset) === "listen") seen.add(call);
-        }
-        if (node.kind === "foreach" && node.source.kind === "array" && node.value.kind === "variable") { // foreach (["a", "b"] as $event) Event::listen($event, C::class)
-          for (const call of walk(node.body)) if (call.kind === "call" && text(call.what.offset) === "listen") {
-            seen.add(call);
-            for (const item of node.source.items) if (item) this.readListener(file, call, new Map([[node.value.name, item.value], ...(node.key?.kind === "variable" && item.key ? [[node.key.name, item.key] as [string, Node]] : [])]));
-          }
         }
         if (node.kind === "call" && ["bind", "singleton", "scoped", "bindIf"].includes(text(node.what.offset))) {
           const [a, b] = args(node);
           const target = this.madeBy(file, b);
           if (a?.kind === "staticlookup" && target) this.bindings.set(this.project.resolve(file, a.what), target);
           if (isString(a) && target) this.bindings.set(a.value, target);
+          if ([a, b].some((n) => n?.kind === "variable")) for (const vars of loops().get(node) ?? []) { // foreach ($this->repositories as $contract => $class) $this->app->bind($contract, $class)
+            const [contract, made] = [a, b].map((n) => this.project.literal(file, n, vars));
+            if (contract && made && this.project.classes.has(made)) this.bindings.set(contract, made);
+          }
         }
-        if (node.kind === "call" && !seen.has(node)) this.readListener(file, node);
+        if (node.kind === "call" && !seen.has(node)) {
+          for (const vars of (/^(listen|define)$/.test(text(node.what.offset)) ? loops().get(node) : null) ?? [new Map<string, Node>()]) this.readListener(file, node, vars);
+        }
         if (node.kind === "property" && text(node.name) === "policies" && node.value?.kind === "array") {
           for (const item of node.value.items) if (item?.key?.kind === "staticlookup" && item.value.kind === "staticlookup") this.policies.set(this.project.resolve(file, item.key.what), this.project.resolve(file, item.value.what));
         }
@@ -358,9 +361,9 @@ export class Tracer {
       // [$this, "saved"], $this->saved(...) and self::saved(...) in a class that subscribes
       const own = (n: Node): string | null => n?.kind === "staticlookup" && text(n.offset) === "class" ? own(n.what) : (n?.kind === "variable" && n.name === "this") || /^(self|static)reference$/.test(n?.kind ?? "") || (n?.kind === "name" && /^(self|static)$/.test(text(n))) ? [...this.project.classes.values()].find((k) => k.file === file)?.name ?? null : null;
       const [klass, method] = b?.kind === "array" ? b.items.map((i: Node) => own(i?.value) ?? literal(i?.value)) : b?.kind === "call" && b.arguments[0]?.kind === "variadicplaceholder" ? [own(b.what.what), text(b.what.offset)] : [literal(b)];
-      if (!klass && !made) this.loose.push({ file: file.path, line: node.loc.start.line });
+      if (!klass && !made) this.loose.push({ file: file.path, line: node.loc.start.line, names: names.includes(null) ? null : names as string[] });
       else for (const event of names) {
-        if (!event) { this.loose.push({ file: file.path, line: node.loc.start.line }); continue; }
+        if (!event) { this.loose.push({ file: file.path, line: node.loc.start.line, names: null }); continue; }
         if (made && event.includes("*")) this.wildly(event, made);
         else if (made) this.heard.set(event, [...(this.heard.get(event) ?? []), made]);
         else if (klass) this.listen(event, method && method !== "handle" ? `${klass}@${method}` : klass);
@@ -391,10 +394,11 @@ export class Tracer {
       const found = klass && method ? this.project.method(klass, method) : null, value = held(a) ?? (found && { is: "method", found, self: { is: "class", klass } } as Value);
       if (value) this.always.push(value);
     }
-    if (name === "define" && isString(a)) {
-      const [klass, method] = b?.kind === "array" ? b.items.map((i: Node) => this.project.literal(file, i?.value)) : (this.project.literal(file, b) ?? "").split("@");
+    const ability = name === "define" ? this.project.literal(file, a, vars) : null;
+    if (ability) {
+      const [klass, method] = b?.kind === "array" ? b.items.map((i: Node) => this.project.literal(file, i?.value, vars)) : (this.project.literal(file, b, vars) ?? "").split("@");
       const found = klass ? this.project.method(klass, method || "__invoke") : null, value = held(b) ?? (found && { is: "method", found, self: { is: "class", klass } } as Value);
-      if (value) this.gates.set(a.value, value);
+      if (value) this.gates.set(ability, value);
     }
   }
 
@@ -553,9 +557,13 @@ export class Tracer {
       this.body(handler.node, scope);
       if (handler.node.kind === "arrowfunc") { this.step({ kind: "respond", text: this.answer(handler.node.body) }, route.file, route.line); this.respond(scope.returned); }
     } else if (handler.kind === "method") {
-      const found = this.project.method(handler.klass, handler.method);
+      const found = this.project.method(handler.klass, handler.method), magic = found ? null : this.project.method(handler.klass, "__call");
       const klass = this.project.classes.get(handler.klass);
-      if (!found && klass && !this.foreign(klass)) this.step({ kind: "note", text: `${klass.short} has no method ${handler.method}(), so this API can only answer with an error` }, route.file, route.line);
+      if (magic) {
+        const self = this.make(handler.klass, []);
+        guards = this.steps.length;
+        this.run(magic, self, [{ is: "text", value: handler.method }, { is: "array", keys: null, items: new Map() }], route);
+      } else if (!found && klass && !this.foreign(klass)) this.step({ kind: "note", text: `${klass.short} has no method ${handler.method}(), so this API can only answer with an error` }, route.file, route.line);
       else if (!found) this.step({ kind: "unsure", text: `${short(handler.klass)}::${handler.method}() was not found in the project` }, route.file, route.line);
       else {
         const self = this.make(handler.klass, []);
@@ -2320,11 +2328,17 @@ export class Tracer {
     if (name.startsWith("logout")) {
       const column = name === "logoutOtherDevices" ? "password" : "remember_token"; // a new token, so that the cookie of this user no longer works
       if (name !== "logoutCurrentDevice" && columns?.has(column)) this.data("update", model.table, name === "logout" ? "Forget the user who is remembered" : "Save the password again, which ends the other sessions", [model.key, column], [column], scope, node);
+      if (name === "logout") this.fire("Illuminate\\Auth\\Events\\Logout", { is: "object", klass: "Illuminate\\Auth\\Events\\Logout", props: new Map([["user", user]]) }, scope, node);
       return OTHER;
     }
-    if (/UsingId$/.test(name)) { this.data("read", model.table, "Find the user, and log in", [model.key], [], scope, node); return user; }
+    const remember = given[name === "attemptWhen" ? 2 : 1], stays = /^(login|loginUsingId|attempt|attemptWhen)$/.test(name) && remember && !(remember.kind === "boolean" && !remember.value) && !this.callable(remember, scope) && columns?.has("remember_token");
+    const keep = () => { if (stays) this.data("update", model.table, "Remember the user on this device, with a token when there is none", [model.key, "remember_token"], ["remember_token"], scope, node); };
+    const tell = (event: string) => this.fire(`Illuminate\\Auth\\Events\\${event}`, { is: "object", klass: `Illuminate\\Auth\\Events\\${event}`, props: new Map([["user", first?.is === "model" ? first : user]]) }, scope, node); // what listens to it often keeps the time
+    if (name === "login") { keep(); tell("Login"); return OTHER; }
+    if (/UsingId$/.test(name)) { this.data("read", model.table, "Find the user, and log in", [model.key], [], scope, node); if (name === "loginUsingId") { keep(); tell("Login"); } return user; }
     const known = keys.filter((k) => !columns || columns.has(k));
     this.data("read", model.table, "Find the user", [...known, ...(name === "sendResetLink" || name === "reset" ? [] : ["password"])], [], scope, node);
+    if (/^attempt/.test(name)) { keep(); tell("Attempting"); tell("Login"); tell("Failed"); }
     if (name === "sendResetLink" || name === "reset") {
       const tokens = ["password_reset_tokens", "password_resets"].find((t) => this.tables.has(t)) ?? "password_reset_tokens";
       if (name === "reset") this.data("delete", tokens, "Check and remove the token for a new password", ["email", "token", "created_at"], [], scope, node);
@@ -3526,7 +3540,7 @@ export class Tracer {
     const steps = this.inside(() => {
       for (const listener of [...(this.listeners.get(klass) ?? []), ...(this.heard.get(klass) ?? [])]) this.react(listener, values, scope, node);
       this.loosely(klass, values, scope, node);
-      for (const { file, line } of this.loose) this.unsure(`${file.split("/").at(-1)}:${line} listens to events in a way that is not known, and may react`, scope, node);
+      for (const { file, line, names } of this.loose) if (!names || names.some((n) => n === klass || n.includes("*"))) this.unsure(`${file.split("/").at(-1)}:${line} listens to events in a way that is not known, and may react`, scope, node);
       if (event.is === "object" && this.project.ancestry(klass).some((k) => k.interfaces.some((i) => /ShouldBroadcast(Now)?$/.test(i)))) for (const part of ["broadcastWhen", "broadcastOn", "broadcastWith"]) {
         const found = this.project.method(klass, part);
         if (found) this.follow(found, event, [], scope, node);

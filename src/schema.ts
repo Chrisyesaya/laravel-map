@@ -408,7 +408,7 @@ function ordered(call: Node, name: string): Node[] {
 
 // -- routes ----------------------------------------------------------------------------
 
-interface Group { prefix: string; middleware: string[]; without: string[]; name: string; controller: string | null; namespace: string | null; stack: string; vars: Map<string, Node> }
+interface Group { /** Where a namespace stands that is not known. */ vague?: { file: string; line: number }; prefix: string; middleware: string[]; without: string[]; name: string; controller: string | null; namespace: string | null; stack: string; vars: Map<string, Node> }
 /** Methods of Route that only set something, and make no route by themselves. */
 const SETTINGS = /^(prefix|name|as|middleware|withoutMiddleware|controller|namespace|domain|where\w*|scopeBindings|withoutScopedBindings|can|missing|macro|mixin|bind|model|pattern|patterns|substituteBindingsUsing|substituteImplicitBindings\w*|current\w*|is|has|input|getRoutes|getCurrentRoute|resourceVerbs|resourceParameters|singularResourceParameters|matched|aliasMiddleware|middlewareGroup|pushMiddlewareToGroup|prependMiddlewareToGroup|removeMiddlewareFromGroup|hasMacro|metadata|setRoutes|getLastGroupPrefix)$/;
 const VERBS = new Set(["get", "post", "put", "patch", "delete", "options", "any", "match"]);
@@ -426,8 +426,8 @@ export function readRoutes(project: Project): { routes: Route[]; problems: Probl
   const macro = (name: string): { file: File; node: Node } | undefined => {
     if (!macros) {
       macros = new Map();
-      for (const file of project.files) if (file.source.includes("Route::macro(")) for (const n of walk(file.tree)) {
-        const [title, body] = n.kind === "call" && n.what.kind === "staticlookup" && text(n.what.offset) === "macro" && text(n.what.what).split("\\").at(-1) === "Route" ? args(n) : [];
+      for (const file of project.files) if (file.source.includes("::macro(")) for (const n of walk(file.tree)) {
+        const [title, body] = n.kind === "call" && n.what.kind === "staticlookup" && text(n.what.offset) === "macro" && isRoute(project, file, n.what.what) ? args(n) : [];
         if (isString(title) && (body?.kind === "closure" || body?.kind === "arrowfunc")) macros.set(title.value, { file, node: body });
       }
     }
@@ -462,6 +462,10 @@ export function readRoutes(project: Project): { routes: Route[]; problems: Probl
     }
   };
 
+  const unclear = ({ vague }: Group): void => {
+    if (vague && !problems.some((p) => p.file === vague.file && p.line === vague.line)) problems.push({ text: "A route has a namespace that is not written out, so its controllers may be others", ...vague });
+  };
+
   const expression = (file: File, node: Node, outer: Group): void => {
     const say = (n: Node) => project.literal(file, n, outer.vars), held = (n: Node): Node => (n?.kind === "variable" ? outer.vars.get(n.name) ?? n : n);
     const names = (n: Node): string[] => { const list = held(n); return (list?.kind === "array" ? list.items.map((i: Node) => i?.value) : [list]).map(say).filter((s: string | null) => s !== null); };
@@ -480,12 +484,12 @@ export function readRoutes(project: Project): { routes: Route[]; problems: Probl
     };
     if (node?.kind === "call" && node.what.kind === "name") {
       const made = project.functions.get(project.resolve(file, node.what).toLowerCase()) ?? project.functions.get(text(node.what).toLowerCase());
-      if (made && [...walk(made.node.body)].some((n) => n.kind === "staticlookup" && text(n.what).split("\\").at(-1) === "Route")) run(made, args(node), outer);
+      if (made && [...walk(made.node.body)].some((n) => n.kind === "staticlookup" && isRoute(project, made.file, n.what))) run(made, args(node), outer);
       return;
     }
     const { root, calls } = chain(node);
     if (!calls.length) return;
-    if (text(root).split("\\").at(-1) !== "Route" && !isRouter(root, outer.vars)) {
+    if (!isRoute(project, file, root) && !isRouter(root, outer.vars)) {
       if (calls.some((c) => c.name === "group" || (VERBS.has(c.name) && c.args.length > 1 && say(c.args[0]) !== null))) problems.push({ text: "Routes are made with something that is not known to be the router, so they are not listed", file: file.path, line: node.loc.start.line });
       return;
     }
@@ -502,7 +506,7 @@ export function readRoutes(project: Project): { routes: Route[]; problems: Probl
         if (name === "can" && first) group.middleware.push(["can:" + first, ...given.slice(1).map(say).filter((s) => s !== null)].join(","));
         if ((name === "name" || name === "as") && first) group.name += first;
         if (name === "controller" && first) group.controller = first;
-        if (name === "namespace" && first === null && given[0]?.kind !== "nullkeyword") problems.push({ text: "A route has a namespace that is not written out, so its controllers may be others", file: file.path, line });
+        if (name === "namespace" && first === null && given[0]?.kind !== "nullkeyword") group.vague = { file: file.path, line }; // it matters when a controller is named by text
         if (name === "namespace" && first) group.namespace = [group.namespace, first].filter(Boolean).join("\\");
       }
     };
@@ -539,6 +543,7 @@ export function readRoutes(project: Project): { routes: Route[]; problems: Probl
       const label = (part: string) => labels.get(part) ?? singular(part).replaceAll("-", "_");
       for (const [name, target] of list) {
         const written = say(name), klass = handler(project, file, target, group, "");
+        if (isString(target)) unclear(group);
         if (written === null || klass.kind !== "method") { problems.push({ text: "A resource route is not written out", file: file.path, line }); continue; }
         const cut = written.lastIndexOf("/") + 1, before = written.slice(0, cut); // "admin/tokens" has {token}, not {admin/token}
         const parts = written.slice(cut).split("."), last = parts.at(-1)!;
@@ -559,6 +564,7 @@ export function readRoutes(project: Project): { routes: Route[]; problems: Probl
     if (named) attributes(["prefix", "middleware", "as", "namespace", "controller"].filter((n) => option(named, n)).map((name) => ({ name, args: [option(named, name)], node })));
     if (written === null) { problems.push({ text: "A route has an address that is not written out", file: file.path, line }); return; }
     const methods = several ? names(action.args[0]).map((m) => m.toUpperCase()) : [action.name.toUpperCase()];
+    if (isString(held(target))) unclear(group);
     for (const method of methods) push(method, written, handler(project, file, held(target), group));
   };
 
@@ -588,7 +594,7 @@ export function readRoutes(project: Project): { routes: Route[]; problems: Probl
     const done = new Set<Node>();
     for (const node of walk(file.tree)) {
       if (node.kind !== "expressionstatement" || done.has(node)) continue;
-      const { root, calls } = chain(node.expression), group = text(root).split("\\").at(-1) === "Route" && calls.some((c) => c.name === "group");
+      const { root, calls } = chain(node.expression), group = isRoute(project, file, root) && calls.some((c) => c.name === "group");
       if (group) { for (const n of walk(node)) done.add(n); expression(file, node.expression, start("")); }
       else if (calls.length === 1 && calls[0].name === "loadRoutesFrom") { const place = project.literal(file, calls[0].args[0]); if (place) load(place, start(""), file, node.loc.start.line); }
     }
@@ -596,10 +602,16 @@ export function readRoutes(project: Project): { routes: Route[]; problems: Probl
   for (const late of [false, true]) for (const file of own) {
     if (loaded.has(file.path) || (!late && inner.has(file.path))) continue;
     const api = /api[^/]*\.php$/.test(file.path), says = api && [...walk(file.tree)].some((n) => /^\/?api(\/|$)/.test((n.kind === "call" && text(n.what.offset) === "prefix" ? project.literal(file, args(n)[0]) : n.kind === "entry" && n.key?.value === "prefix" ? project.literal(file, n.value) : null) ?? ""));
+    // A service provider that says where these stand, in a way that was not read
+    const by = project.files.find((f) => /Provider/.test(f.path) && !f.described && f.source.includes(file.path) && walk(f.tree).some((n) => n.kind === "call" && ["group", "loadRoutesFrom"].includes(text(n.what.offset)) && walk(n.arguments).some((s) => isString(s) && s.value.endsWith(file.path))));
+    if (by) problems.push({ text: `${by.path} loads ${file.path} in a way that is not known here, so the addresses and controllers of its routes may be others`, file: file.path, line: 1 });
     load(file.path, start(api ? "api" : "web", api && !says ? "api" : ""), file, 1); // a file that writes "api" itself is loaded without it
   }
   return { routes, problems };
 }
+
+/** The facade Route, also under another name: use Illuminate\\Support\\Facades\\Route as Router. */
+const isRoute = (project: Project, file: File, node: Node): boolean => text(node).split("\\").at(-1) === "Route" || (node?.kind === "name" && file.uses.get(text(node)) === "Illuminate\\Support\\Facades\\Route");
 
 /** $router, whatever way it was asked for: app("router"), a parameter, or a name with that type. */
 function isRouter(node: Node, vars: Map<string, Node>): boolean {

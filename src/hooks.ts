@@ -14,21 +14,23 @@ export function scopeClass(project: Project, model: Model, name: string): void {
 }
 
 /** Every way through the foreach loops around each call: foreach ([A::class, B::class] as $model) $model::observe(...) */
-function rounds(project: Project, file: File, klass: string | null, body: Node): Map<Node, Vars[]> {
+export function rounds(project: Project, file: File, klass: string | null, body: Node): Map<Node, Vars[]> {
   const result = new Map<Node, Vars[]>();
   for (const node of walk(body)) {
     if (node.kind !== "foreach") continue;
-    const { source } = node, own = source.kind === "propertylookup" && source.what.name === "this" && klass ? project.property(klass, text(source.offset)) : null; // foreach ($this->observers as ...)
-    const held = project.value(file, own ?? source, new Map(), klass), items = held?.node.kind === "array" ? held.node.items.filter(Boolean) : [], place = held?.file ?? file;
-    const named = (n: Node): Node => { const name = project.literal(place, n, new Map(), held?.klass ?? klass); return name === null ? n : { ...n, kind: "string", value: name }; }; // the list can stand in another file
-    for (const call of walk(node.body)) if (call.kind === "call") {
-      result.set(call, (result.get(call) ?? [new Map()]).flatMap((outer) => items.map((i: Node) => {
+    const { source } = node, ways: Vars[] = [];
+    for (const outer of result.get(node) ?? [new Map() as Vars]) { // one inside another can go through what that one gives
+      const mine = klass && (source.kind === "propertylookup" ? source.what.name === "this" : source.kind === "staticlookup" && source.offset.kind === "variable" && OWN.includes(source.what.kind));
+      const held = project.value(file, (mine && project.property(klass!, text(source.offset))) || source, outer, klass), place = held?.file ?? file;
+      const named = (n: Node): Node => { const name = project.literal(place, n, new Map(), held?.klass ?? klass); return name === null ? n : { ...n, kind: "string", value: name }; }; // the list can stand in another file
+      for (const i of held?.node.kind === "array" ? held.node.items.filter(Boolean) : []) {
         const vars = new Map(outer);
         if (node.value?.kind === "variable") vars.set(node.value.name, named(i.value));
         if (node.key?.kind === "variable" && i.key) vars.set(node.key.name, named(i.key));
-        return vars;
-      })));
+        ways.push(vars);
+      }
     }
+    for (const inside of walk(node.body)) if (inside.kind === "call" || inside.kind === "foreach") result.set(inside, ways);
   }
   return result;
 }

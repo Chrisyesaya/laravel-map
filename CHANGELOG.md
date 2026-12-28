@@ -105,6 +105,15 @@ Found in Krayin, Pterodactyl and OpnForm:
   the columns `id` and `artist_id` were missing from the tables `albums` and `artists`.
 - Migrations that take names from the settings, as in `Schema::create(config('permission.table_names')['roles'], ...)`, and
   those with a method for some of their columns, as in `$this->money($table)`. In Koel five tables were missing.
+- Routes loaded with the facade under another name, `use ...\Facades\Route as Router`: the address had no prefix, and a
+  controller of the same name was shown. In Akaunting 573 of 582 addresses were wrong, and 104 APIs showed the
+  wrong controller. When a provider loads routes in a
+  way that is not known, a problem now says so.
+- Loops in service providers, also inside each other: `foreach ($map as $listener => $events)`, and the same for `bind()`
+  and `Gate::define()`. In hi.events this adds the webhooks that 34 APIs send.
+- Controllers that answer through `__call()`. The map said that such an API can only answer with an error, in LibreNMS for
+  115 of them.
+- What listens to `Login`, `Failed` and `Logout`, and the token that remembers a user.
 - Observers and functions at a change of a row that were registered in any way but the plainest: `$observers` of a service
   provider, a loop over models, `Post::created(...)` outside the model, `static::created([static::class, 'log'])`,
   `registerModelEvent()` and others. **They were left out without a word.** In Pelican this hid the activity log of 22
