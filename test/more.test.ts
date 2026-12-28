@@ -245,5 +245,7 @@ const EVENTS: [title: string, boot: string, body: string, expected: string, memb
   ["a listener for a name that is not known", `Event::listen(config('x'), ${N});`, "event('post.saved'); return 1;", "?"],
 ];
 for (const [title, boot, body, expected, members] of EVENTS) test(`listeners: ${title}`, () => assert.equal(listening(boot, body, {}, members), expected));
+for (const way of ["$this->note(...)", "self::note(...)", "[$this, 'note']", "[self::class, 'note']"]) test(`listeners: a class that subscribes with ${way}`, () => assert.equal(listening("Event::subscribe(\\App\\Listeners\\Sub::class);", "event('post.saved'); return 1;",
+  { "app/Listeners/Sub.php": `class Sub { public function subscribe($events) { $events->listen('post.saved', ${way}); } public function note() { Tag::count(); } }` }), "tags"));
 test("listeners: names in $listen, and a method of a listener", () => assert.equal(listening("", "event('post.saved'); return 1;", {
   "app/Providers/EventServiceProvider.php": "class EventServiceProvider extends \\Illuminate\\Support\\ServiceProvider { protected $listen = ['post.saved' => ['App\\Listeners\\Note@other']]; }" }), "comments"));

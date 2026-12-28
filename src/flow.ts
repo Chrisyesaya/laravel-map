@@ -342,8 +342,11 @@ export class Tracer {
       const run = b ?? a, made = held(run) ?? (run?.kind === "call" ? held(args(run)[0]) : null), type = !b && made?.is === "function" ? made.node.arguments[0]?.type : null; // also queueable(function ...)
       const literal = (n: Node) => this.project.literal(file, n, vars);
       const names: (string | null)[] = type ? (type.kind === "uniontype" ? type.types : [type]).map((t: Node) => (t.kind === "name" ? this.project.resolve(file, t) : null)) : a?.kind === "array" ? a.items.map((i: Node) => literal(i?.value)) : [literal(a)];
-      const [klass, method] = b?.kind === "array" ? b.items.map((i: Node) => literal(i?.value)) : [literal(b)];
-      for (const event of names) {
+      // [$this, "saved"], $this->saved(...) and self::saved(...) in a class that subscribes
+      const own = (n: Node): string | null => n?.kind === "staticlookup" && text(n.offset) === "class" ? own(n.what) : (n?.kind === "variable" && n.name === "this") || /^(self|static)reference$/.test(n?.kind ?? "") || (n?.kind === "name" && /^(self|static)$/.test(text(n))) ? [...this.project.classes.values()].find((k) => k.file === file)?.name ?? null : null;
+      const [klass, method] = b?.kind === "array" ? b.items.map((i: Node) => own(i?.value) ?? literal(i?.value)) : b?.kind === "call" && b.arguments[0]?.kind === "variadicplaceholder" ? [own(b.what.what), text(b.what.offset)] : [literal(b)];
+      if (!klass && !made) this.loose.push({ file: file.path, line: node.loc.start.line });
+      else for (const event of names) {
         if (!event) { this.loose.push({ file: file.path, line: node.loc.start.line }); continue; }
         if (made && event.includes("*")) this.wildly(event, made);
         else if (made) this.heard.set(event, [...(this.heard.get(event) ?? []), made]);
@@ -589,7 +592,7 @@ export class Tracer {
       if (left) result.push({ name, file: file.path, line: left.loc?.start.line ?? 0 });
     };
     for (const klass of this.project.classes.values()) {
-      if (klass.file.path.startsWith("database/")) continue;
+      if (klass.file.path.startsWith("database/") || klass.file.described) continue;
       for (const n of klass.node.body) if (n.kind === "method" && n.body) look(klass.file, n.body, `${klass.short}::${text(n.name)}()`);
     }
     for (const { file, node } of this.project.functions.values()) look(file, node.body, `${text(node.name)}()`);
@@ -606,7 +609,7 @@ export class Tracer {
 
   /** Whether all code of a class is in the project, so that a method that is not found does not exist. */
   private whole(klass: Klass): boolean {
-    return this.project.ancestry(klass.name).every((k) => !k.file.described && (!k.parent || this.project.classes.has(k.parent)) && [k, ...this.project.traits(k)].every((t) => t.traits.every((name) => this.project.classes.has(name))));
+    return this.project.ancestry(klass.name).every((k) => (!k.parent || this.project.classes.has(k.parent)) && [k, ...this.project.traits(k)].every((t) => !t.file.described && t.traits.every((name) => this.project.classes.has(name))));
   }
 
   /** Other tables with a column of this name. When there is one, it may have been joined in a way that was not seen. */
@@ -636,7 +639,7 @@ export class Tracer {
    * but the ready-made login and password methods do. */
   private foreign(klass: Klass): boolean {
     const known = (name: string) => this.project.classes.has(name) || (/^Illuminate\\/.test(name) && !/^Illuminate\\Foundation\\Auth\\(?!User$|Access\\)/.test(name));
-    return this.project.ancestry(klass.name).some((k) => k.file.described || (k.parent && !known(k.parent)) || [k, ...this.project.traits(k)].some((t) => t.traits.some((name) => !known(name))));
+    return this.project.ancestry(klass.name).some((k) => (k.parent && !known(k.parent)) || [k, ...this.project.traits(k)].some((t) => t.file.described || t.traits.some((name) => !known(name))));
   }
 
   /** The methods whose name fits one of these texts and that lead to a table. Null when nothing is known about the name. */
@@ -3130,7 +3133,7 @@ export class Tracer {
     const steps = this.inside(() => {
       for (const listener of [...(this.listeners.get(klass) ?? []), ...(this.heard.get(klass) ?? [])]) this.react(listener, values, scope, node);
       this.loosely(klass, values, scope, node);
-      for (const { file, line } of this.loose) this.unsure(`${file.split("/").at(-1)}:${line} listens to events that are chosen while running, and may react`, scope, node);
+      for (const { file, line } of this.loose) this.unsure(`${file.split("/").at(-1)}:${line} listens to events in a way that is not known, and may react`, scope, node);
       if (event.is === "object" && this.project.ancestry(klass).some((k) => k.interfaces.some((i) => /ShouldBroadcast(Now)?$/.test(i)))) for (const part of ["broadcastWhen", "broadcastOn", "broadcastWith"]) {
         const found = this.project.method(klass, part);
         if (found) this.follow(found, event, [], scope, node);

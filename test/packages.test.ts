@@ -65,3 +65,18 @@ test("SQL about rights and settings has no tables of the project", () => {
   for (const sql of ["GRANT SELECT, CREATE, DROP, LOCK TABLES ON shop.* TO 'a'@'%'", "REVOKE ALL ON shop.* FROM 'a'", "FLUSH PRIVILEGES", "DROP USER 'a'", "SHOW VARIABLES LIKE 'x'", "CREATE DATABASE shop"]) assert.equal(show(api(`DB::statement("${sql}"); return 1;`)), "", sql);
   assert.equal(show(api('return DB::select("SELECT 1 AS one FROM dual");')).includes("dual"), false);
 });
+
+const more = { "database/migrations/2024_02_01_000000_u.php": "return new class extends \\Illuminate\\Database\\Migrations\\Migration { public function up() { \\Illuminate\\Support\\Facades\\Schema::table('users', function ($t) { $t->string('password'); $t->rememberToken(); }); } };" };
+const UI: [method: string, trait: string, inside: string, expected: string][] = [
+  ["login", "AuthenticatesUsers", "", "users r:email,password"],
+  ["login", "AuthenticatesUsers", "public function username() { return 'name'; } protected function authenticated($request, $user) { $user->update(['email' => 1]); }", "users r:id,name,password w:email"],
+  ["register", "RegistersUsers", "protected function validator(array $data) { return Validator::make($data, ['email' => 'unique:users']); } protected function create(array $data) { return User::create(['name' => 1, 'email' => 2]); }", "users r:email w:email,name"],
+  ["sendResetLinkEmail", "SendsPasswordResetEmails", "", "password_reset_tokens r:created_at,email w:created_at,email,token | users r:email"],
+  ["reset", "ResetsPasswords", "", "password_reset_tokens r:created_at,email,token d | users r:email,id w:password,remember_token"],
+  ["reset", "ResetsPasswords", "protected function resetPassword($user, $password) { Log::create(['message' => 1]); }", "logs w:message | password_reset_tokens r:created_at,email,token d | users r:email"],
+];
+for (const [method, trait, inside, expected] of UI) test(`${method}() of laravel/ui${inside && ", with something of its own"}`, () => {
+  const { apis: [one], unreached } = project({ "routes/api.php": `Route::post('/x', [\\App\\Http\\Controllers\\X::class, '${method}']);`, [`${C}X.php`]: `class X { use \\Illuminate\\Foundation\\Auth\\${trait}; ${inside} }`, ...more });
+  assert.equal(show(one), expected);
+  assert.deepEqual(unreached, []);
+});
