@@ -60,7 +60,8 @@ Found in Akaunting, Invoice Ninja, Pixelfed, Snipe-IT and Solidtime. Each of the
 - Migrations that go through a list of tables in a method or a property.
 - Controllers whose namespace is in a property of the service provider: another controller with the same name was shown.
 - A function that is handed to a package, and uses a table only through another method.
-- Invoice Ninja and Pixelfed could not be read to the end. They now take 5 minutes and 36 seconds.
+- Pixelfed could not be read to the end, and now takes half a minute. Invoice Ninja, the largest project that was tried, is
+  still too slow: it had not finished after 14 minutes.
 
 Found in Koel, Monica, BookStack, Crater and Firefly III:
 

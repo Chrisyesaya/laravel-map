@@ -195,7 +195,7 @@ No API of these projects failed. In `--json` this is `state`: `complete`, `uncer
   | [Solidtime](https://github.com/solidtime-io/solidtime) | `b4ee40a` | 116 | 92 | 24 | 0 | 0 | 2 |
 
   Measured on two cores of an Intel Xeon. Invoice Ninja needs about 3.8 GB of memory, the others at most 1.2 GB; its row is
-  from a version of earlier that day, which followed less, so expect it to take longer now. Most of
+  from a version of earlier that day. The version after it follows more, and had not finished this project after 14 minutes. Most of
   what is not certain has its answer outside the project: relations that can lead to any table, and methods that a model
   gets from a package.
 
