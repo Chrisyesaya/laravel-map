@@ -1688,21 +1688,30 @@ export class Tracer {
     const name = [...model.relations].find(([, r]) => r === relation)?.[0], found = name ? this.project.method(model.klass.name, name) : null;
     const id = `relation ${model.klass.name}::${name}`;
     if (!found || this.stack.includes(id)) return null;
-    const last = [...walk(found.node.body)].filter((n) => n.kind === "return").at(-1)?.expr;
-    if (last?.kind !== "call" || last.what.kind !== "propertylookup" || last.what.what.kind !== "call") return null; // nothing after hasMany()
-    this.stack.push(id);
-    const query = fresh(target.table, target), outer = this.defining;
+    const { node } = found, key = `${this.acting}|${this.sending}|${id}`, known = this.ofRelations.get(key);
+    if (known) { if (known.usage) add(this.usage, known.usage); return known.query; }
+    const last = [...walk(node.body)].filter((n) => n.kind === "return").at(-1)?.expr;
+    if (last?.kind !== "call" || last.what.kind !== "propertylookup" || last.what.what.kind !== "call") { this.ofRelations.set(key, { query: null }); return null; } // nothing after hasMany()
+    const query = fresh(target.table, target), { defining, usage, waiting } = this, waited = waiting.size;
     query.pivotOf = model;
     query.relation = relation;
+    this.stack.push(id);
     this.defining = query;
+    this.usage = new Map();
     let made: Value | undefined;
-    this.inside(() => { const scope = new Scope(found.owner.file, found.owner, one(model)); this.body(found.node, scope); made = scope.results.at(-1); });
-    this.defining = outer;
+    this.inside(() => { const scope = new Scope(found.owner.file, found.owner, one(model)); this.body(node, scope); made = scope.results.at(-1); });
+    const mine = this.usage;
+    this.defining = defining;
+    this.usage = usage;
+    add(usage, mine);
     this.stack.pop();
     const asked = made?.is === "query" ? made : query; // another one when it builds on another relation
     this.settle(asked);
+    if (!this.short && waiting === this.waiting && waiting.size === waited) this.ofRelations.set(key, { query: asked, usage: mine });
     return asked;
   }
+  /** What a relation asks for by itself is the same each time. */
+  private ofRelations = new Map<string, { query: Query | null; usage?: Map<string, Usage> }>();
   private defining: Query | null = null;
 
   /** Columns without a table that only the table in between has, as in belongsToMany(...)->orderBy("role"). */
