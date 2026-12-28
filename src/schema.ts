@@ -283,7 +283,7 @@ function dispatched(project: Project, klass: Klass): Map<string, string> {
   return new Map((list?.kind === "array" ? list.items : []).filter((i: Node) => isString(i?.key) && i.value.kind === "staticlookup").map((i: Node) => [i.key.value, project.resolve(klass.file, i.value.what)]));
 }
 
-const HOOKS = new Set(["retrieved", "creating", "created", "updating", "updated", "saving", "saved", "deleting", "deleted", "restoring", "restored", "forceDeleting", "forceDeleted"]);
+const HOOKS = new Set(["retrieved", "creating", "created", "updating", "updated", "saving", "saved", "deleting", "trashed", "deleted", "restoring", "restored", "forceDeleting", "forceDeleted"]);
 /** static::created(function ($row) { ... }) and static::addGlobalScope(...) */
 function booted(project: Project, model: Model, klass: Klass, method: Node): void {
   for (const node of walk(method.body)) {

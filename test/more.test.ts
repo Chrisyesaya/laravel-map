@@ -14,6 +14,10 @@ const asks = "if ($this->getAttribute('post_id') !== null) { return Post::find($
 const kept = { [`${C}Alb.php`]: "abstract class Alb { protected \\Closure $c; protected function __construct(string $id, \\Closure $cond) { try { $this->c = $cond; } catch (\\Exception $e) { throw $e; } } public static function getInstance(): static { return new static(); } public function photos() { return Post::query()->where($this->c); } }", [`${C}One.php`]: "class One extends Alb { protected function __construct() { parent::__construct(id: 'x', cond: fn (\\Illuminate\\Database\\Eloquent\\Builder $q) => $q->where('title', 1)->whereNotNull('status')); } }" };
 const mail = { [`${C}PostMail.php`]: "class PostMail extends \\Illuminate\\Mail\\Mailable { public function __construct(private Post $post) {} public function build() { return $this->view('x', ['n' => $this->post->comments()->count()]); } }" };
 
+const of = (body: string) => ({ "app/Models/Post.php": `${E}class Post extends Model { ${body} }` });
+const hook = (body: string) => ({ "app/Models/Base.php": `${E}abstract class Base extends Model { protected static function boot() { parent::boot(); static::creating(function (Model $model) { ${body} }); } }`, "app/Models/Post.php": "class Post extends Base { protected $fillable = ['title', 'status']; }" });
+const hooked = of("protected $guarded = []; protected static function booted() { static::deleting(fn ($p) => $p->comments()->delete()); static::updating(function ($p) { $p->views = 1; }); static::created(function ($p) { $p->body = 1; }); } public function comments() { return $this->hasMany(Comment::class); }");
+
 const cases: [name: string, body: string, expected: string, files?: Record<string, string>, members?: string][] = [
   ["a repository that makes its model from the name of a class", "return (new PostRepo)->live([1]);", "comments r:body,post_id | posts r:id,status", repo],
   ["a new row in such a repository", "return (new PostRepo)->create(['title' => 1]);", "posts w:title", repo],
@@ -53,6 +57,21 @@ const cases: [name: string, body: string, expected: string, files?: Record<strin
   ["instanceof with a class below it", "return $this->f(Post::first());", "comments | posts r:title", { "app/Models/Story.php": `${E}class Story extends Post { protected $table = 'posts'; }` }, "private function f(Post $p) { if ($p instanceof \\App\\Models\\Story) { return Comment::count(); } return $p->title; }"],
   ["a method whose name is partly known", "$b = new Box; $m = 'set' . ucfirst($request->k); $b->$m(1); return 1;", "comments", { [`${C}Box.php`]: "class Box { public function setA($v) { Comment::count(); } public function setB($v) { $this->b = $v; } public function getC() { return Post::count(); } }" }],
   ["a method whose name is not known", "$b = new Box; $m = $request->k; $b->$m(1); return 1;", "?", { [`${C}Box.php`]: "class Box { public function setA($v) { Comment::count(); } }" }],
+  // -- what every way of saving does, found by comparing maps of Coolify with its code
+  ["a column that creating() sets, in a class above", "Post::create(['title' => 1]); return 1;", "posts r:status w:status,title", hook("if (! $model->status) { $model->status = 'x'; }")],
+  ["the same with new and save()", "$p = new Post; $p->title = 1; $p->save(); return 1;", "posts w:status,title", hook("$model->status = 'x';")],
+  ["hooks of updateOrCreate()", "Post::updateOrCreate(['title' => 1], ['status' => 2]); return 1;", "logs w:message | posts r:title w:status,title,views", hook("$model->views = 1; Log::create(['message' => 1]);")],
+  ["hooks of save() on a relation", "User::find(1)->posts()->save(new Post(['title' => 1])); return 1;", "logs w:message | posts w:title,user_id,views | users r:id", hook("$model->views = 1; Log::create(['message' => 1]);")],
+  ["no hooks when it is saved quietly", "Post::createQuietly(['title' => 1]); return 1;", "posts w:title", hook("$model->status = 1; Log::create([]);")],
+  ["hooks of destroy()", "Post::destroy([1]); return 1;", "comments r:post_id d | posts r:id d", hooked],
+  ["no hooks when a query deletes", "Post::where('id', 1)->delete(); return 1;", "posts r:id d", hooked],
+  ["a column that updating() sets, but not one that created() sets", "$p = Post::find(1); $p->title = 2; $p->save(); return 1;", "posts r:id w:title,views", hooked],
+  ["a value that created() sets is not saved", "Post::create(['title' => 1]); return 1;", "posts w:title", hooked],
+  ["values in $attributes are saved with a new row", "Post::create(['title' => 1]); return 1;", "posts w:status,title,views", of("protected $fillable = ['title']; protected $attributes = ['status' => 'draft', 'views' => 0];")],
+  ["values in $attributes are not saved with a change", "Post::find(1)->update(['title' => 1]); return 1;", "posts r:id w:title", of("protected $attributes = ['status' => 'draft', 'views' => 0];")],
+  ["a key that HasUuids makes", "Post::create(['title' => 1]); return 1;", "posts w:id,title", of("use \\Illuminate\\Database\\Eloquent\\Concerns\\HasUuids; protected $fillable = ['title'];")],
+  ["other columns that HasUuids fills", "Post::create(['title' => 1]); return 1;", "posts w:status,title", of("use \\Illuminate\\Database\\Eloquent\\Concerns\\HasUuids; protected $fillable = ['title']; public function uniqueIds() { return ['status']; }")],
+  ["save() on a relation does not look at $fillable", "$p = new Post; $p->views = 1; User::find(1)->posts()->save($p); return 1;", "posts w:user_id,views | users r:id", of("protected $fillable = ['title'];")],
 ];
 for (const [name, body, expected, files, members] of cases) test(name, () => assert.equal(show(api(body, files, members)), expected));
 

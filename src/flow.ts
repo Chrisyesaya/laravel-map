@@ -94,7 +94,9 @@ const HELPERS = new Set("now today str response redirect back logger info report
 const COUNTS = /^(count|sum|avg|average|max|min|median|mode|isEmpty|isNotEmpty|implode|join|contains|containsStrict|doesntContain|some|has|hasAny|every|toJson|modelKeys|search|keys|pluck|countBy|total|perPage|currentPage|lastPage|hasPages|hasMorePages|links|nextPageUrl|previousPageUrl|url|percentage|flip|dump|dd|put|push|add|prepend)$/;
 /** Calls that only a database offers, whatever they are called on. */
 const SURELY = /^(newQuery|insertGetId|insertOrIgnore|upsert|saveQuietly|save|paginate|simplePaginate|cursorPaginate)$|OrFail$|OrCreate$|OrNew$|OrInsert$|^chunkById/;
-const EVENTS: Record<string, string[]> = { create: ["saving", "creating", "created", "saved"], update: ["saving", "updating", "updated", "saved"], delete: ["deleting", "deleted"] };
+const EVENTS: Record<string, string[]> = { create: ["saving", "creating", "created", "saved"], update: ["saving", "updating", "updated", "saved"], delete: ["deleting", "trashed", "deleted"], force: ["forceDeleting", "deleting", "deleted", "forceDeleted"], restore: ["restoring", "saving", "updating", "updated", "saved", "restored"] };
+/** What is set on the row in these is saved with it. */
+const EARLY = new Set(["saving", "creating", "updating", "restoring"]);
 /** Calls inside calls that are followed. Where they go deeper, a step says so. */
 const DEPTH = 40;
 /** Classes behind one interface that are all followed. With more, a step says that it is not certain. */
@@ -2043,7 +2045,7 @@ export class Tracer {
       case "save": case "saveQuietly": case "saveOrFail": case "push": {
         const fresh = owner.bound === "new";
         this.changed(model, pending, scope, node);
-        this.data(fresh ? "create" : "update", model.table, fresh ? `Add ${a(named)}` : `Save the ${named}`, fresh ? [] : [model.key], pending, scope, node);
+        this.data(fresh ? "create" : "update", model.table, fresh ? `Add ${a(named)}` : `Save the ${named}`, fresh ? [] : [model.key], fresh ? [...pending, ...this.born(model)] : pending, scope, node);
         owner.pending.clear();
         if (name !== "saveQuietly") this.observe(owner, fresh ? "create" : "update", scope, node);
         return owner;
@@ -2066,9 +2068,9 @@ export class Tracer {
       case "delete": case "deleteOrFail": case "forceDelete": case "deleteQuietly":
         if (model.softDeletes && name !== "forceDelete") this.data("delete", model.table, `Mark the ${named} as deleted`, [model.key], ["deleted_at"], scope, node);
         else { this.data("delete", model.table, `Delete the ${named}`, [model.key], [], scope, node); this.cascade(model.table, scope, node); }
-        if (name !== "deleteQuietly") this.observe(owner, "delete", scope, node);
+        if (name !== "deleteQuietly") this.observe(owner, name === "forceDelete" ? "force" : "delete", scope, node);
         return OTHER;
-      case "restore": this.data("update", model.table, `Restore the ${named}`, [model.key], ["deleted_at"], scope, node); return owner;
+      case "restore": this.data("update", model.table, `Restore the ${named}`, [model.key], ["deleted_at"], scope, node); this.observe(owner, "restore", scope, node); return owner;
       case "touch": this.data("update", model.table, `Set the time of the last change`, [model.key], ["updated_at"], scope, node); return owner;
       case "refresh": case "fresh": this.data("read", model.table, `Read the ${named} again`, [model.key], [], scope, node); return owner;
       case "hasVerifiedEmail": this.property(owner, "email_verified_at", scope, node); return OTHER;
@@ -2106,11 +2108,19 @@ export class Tracer {
     }
   }
 
+  /** Columns that every new row of a model gets: those in $attributes, and a key that Laravel makes up itself. */
+  private born(model: Model): string[] {
+    const given = this.project.property(model.klass.name, "attributes"), first = given?.kind === "array" ? given.items.flatMap((i: Node) => (isString(i?.key) ? [i.key.value as string] : [])) : [];
+    const made = this.project.ancestry(model.klass.name).some((k) => k.node.body.some((n: Node) => n.kind === "traituse" && n.traits.some((t: Node) => /^Has(Version4|Version7)?(Uuids|Ulids)$/.test(short(text(t))))));
+    const own = made ? this.project.method(model.klass.name, "uniqueIds") : null, listed = own ? [...walk(own.node.body)].filter((n) => n.kind === "return" && n.expr?.kind === "array").flatMap((n) => strings(n.expr)) : [];
+    return [...first, ...(made ? (listed.length ? listed : [model.key]) : [])].filter((c) => this.tables.get(model.table)?.columns.has(c) !== false);
+  }
+
   private write(kind: "create" | "update", model: Model, message: string, reads: string[], columns: string[], open: boolean, scope: Scope, node: Node): void {
     // Mass assignment drops what is not fillable, so only those columns are really written.
     const allowed = columns.filter((c) => (model.fillable.length ? model.fillable.includes(c) : !model.guarded?.includes(c)) && this.tables.get(model.table)?.columns.has(c) !== false);
     this.changed(model, allowed, scope, node);
-    this.data(kind, model.table, message, reads, allowed, scope, node);
+    this.data(kind, model.table, message, reads, kind === "create" ? [...allowed, ...this.born(model)] : allowed, scope, node);
     if (open) this.unsure(`${allowed.length ? "More columns" : "The columns"} are chosen while running${model.fillable.length ? `; at most ${model.fillable.join(", ")}` : ""}`, scope, node);
   }
 
@@ -2585,8 +2595,11 @@ export class Tracer {
       return OTHER;
     }
     const put = (kind: "create" | "update", message: string, reads: string[], columns: string[] | null, extra: string[] = []) => {
-      if (model && !["insert", "insertGetId", "insertOrIgnore", "upsert", "forceCreate"].includes(name)) this.write(kind, { ...model, fillable: model.fillable.length ? [...model.fillable, ...extra] : [] }, message, reads, [...(columns ?? []), ...extra], columns === null || open, scope, node);
-      else { this.data(kind, table, message, reads, [...(columns ?? []), ...extra], scope, node); if (!columns) this.unsure("The columns are not written out", scope, node); }
+      if (model && !["insert", "insertGetId", "insertOrIgnore", "upsert", "forceCreate", "forceCreateQuietly", "save", "saveMany"].includes(name)) this.write(kind, { ...model, fillable: model.fillable.length ? [...model.fillable, ...extra] : [] }, message, reads, [...(columns ?? []), ...extra], columns === null || open, scope, node);
+      else {
+        const born = model && /^(forceCreate|save)/.test(name) ? this.born(model) : [];
+        if (model && /^(forceCreate|save)/.test(name)) this.changed(model, columns ?? [], scope, node);
+        this.data(kind, table, message, reads, [...(columns ?? []), ...extra, ...born], scope, node); if (!columns) this.unsure("The columns are not written out", scope, node); }
     };
     const made: Value = model ? one(model) : OTHER;
     if (/Using$/.test(name)) { // INSERT INTO ... SELECT
@@ -2598,12 +2611,14 @@ export class Tracer {
     }
     if (/^(create|insert|forceCreate)/.test(name)) {
       put("create", `Add ${/Many|^insert$/.test(name) ? plural(thing) : a(thing)}`, [], given.length || name !== "create" ? keysOf(values[0]) : [], own); // create() alone leaves all to the defaults
-      if (model && /^(create|forceCreate)/.test(name) && name !== "createQuietly") this.observe(made, "create", scope, node);
+      if (model && /^(create|forceCreate)/.test(name) && !name.endsWith("Quietly")) this.observe(made, "create", scope, node);
       return /Many/.test(name) && model ? { is: "models", model, loaded: new Map(), only: null } : made;
     }
     if (["updateOrCreate", "firstOrCreate", "updateOrInsert", "createOrFirst"].includes(name)) {
       const find = keysOf(values[0]) ?? [], rest = keysOf(values[1]);
       put("create", `Find ${a(thing)}, or add it${/^update/.test(name) ? "; change it when it exists" : ""}`, [...query.reads, ...find], given[1] && rest === null ? null : [...find, ...(rest ?? [])], own);
+      if (name !== "updateOrInsert") this.observe(made, "create", scope, node);
+      if (name === "updateOrCreate") this.observe(made, "update", scope, node);
       return made;
     }
     if (name === "upsert") { put("create", `Add ${plural(thing)}, or change those that exist`, strings(given[1]), keysOf(values[0])); return OTHER; }
@@ -2611,6 +2626,7 @@ export class Tracer {
       const [value] = values;
       const rows = (value?.is === "array" ? [value.each ?? OTHER] : [value ?? OTHER]).flatMap((v) => (v.is === "either" ? v.options : [v]));
       put("create", `Add ${name === "save" ? a(thing) : plural(thing)}`, [], rows.flatMap((v) => (v.is === "model" ? [...v.pending] : [])), own);
+      this.observe(made, "create", scope, node);
       return made;
     }
     if (name === "incrementEach" || name === "decrementEach") { const c = keysOf(values[0]) ?? []; this.data("update", table, `Raise or lower numbers of ${plural(thing)}`, [...query.reads, ...c], [...c, ...(keysOf(values[1]) ?? [])], scope, node); return OTHER; }
@@ -2622,6 +2638,7 @@ export class Tracer {
       const soft = model?.softDeletes && !/^force/.test(name);
       this.data("delete", table, soft ? `Mark ${plural(thing)} as deleted` : `Delete ${plural(thing)}`, query.reads, soft ? ["deleted_at"] : [], scope, node);
       if (!soft) this.cascade(table, scope, node);
+      if (model && /^(d|forceD)estroy$/.test(name)) this.observe(one(model), name === "destroy" ? "delete" : "force", scope, node); // each row is deleted by itself
       return OTHER;
     }
     if (name === "restore") { this.data("update", table, `Restore ${plural(thing)}`, query.reads, ["deleted_at"], scope, node); return OTHER; }
@@ -2799,8 +2816,17 @@ export class Tracer {
     this.at({ kind: "event", text: short(klass), steps }, scope, node);
   }
 
-  private observe(value: Value, action: "create" | "update" | "delete", scope: Scope, node: Node): void {
+  private observe(value: Value, action: "create" | "update" | "delete" | "force" | "restore", scope: Scope, node: Node): void {
     if (value.is !== "model") return;
+    const { model } = value, held = new Set(value.pending), at = this.steps.findLastIndex((s) => s.table === model.table && ["create", "update"].includes(s.kind));
+    const set = (event: string) => { // $post->slug = ... in creating()
+      const late = [...value.pending].filter((c) => !held.has(c));
+      if (!EARLY.has(event) || !late.length) return;
+      late.forEach((c) => value.pending.delete(c));
+      this.changed(model, late, scope, node);
+      const step = this.steps[at], kept = this.use(model.table, "write", late);
+      if (step) this.steps[at] = { ...step, writes: [...new Set([...(step.writes ?? []), ...kept])] };
+    };
     for (const hook of value.model.hooks.filter((h) => EVENTS[action].includes(h.event))) {
       const id = `${hook.klass.name}::${hook.event} ${hook.node.loc.start.line}`;
       if (this.stack.includes(id)) continue;
@@ -2808,6 +2834,7 @@ export class Tracer {
       const inner = new Scope(hook.file, hook.klass, { is: "class", klass: value.model.klass.name });
       const steps = this.inside(() => { this.parameters(hook.node, inner, [value]); this.body(hook.node, inner); });
       this.stack.pop();
+      set(hook.event);
       if (steps.length) this.at({ kind: "observer", text: `${short(hook.klass.name)} reacts to ${hook.event}`, steps }, scope, node);
     }
     const touched = this.project.property(value.model.klass.name, "touches");
@@ -2829,6 +2856,7 @@ export class Tracer {
         const found = this.project.method(observer, event);
         if (!found) continue;
         const steps = this.inside(() => this.run(found, this.make(observer, []), [value]));
+        set(event);
         this.at({ kind: "observer", text: `${short(observer)} reacts to ${event}`, steps }, scope, node);
       }
     }
