@@ -91,8 +91,9 @@ export class Project {
       const path = join(root, place);
       if (place.endsWith(".php")) { if (existsSync(path)) this.open(path, local(root, path)); } else this.walk(path);
     }
-    for (const { parent, traits } of [...this.classes.values()]) for (const above of [parent, ...traits]) {
-      const known = above && !this.classes.has(above) ? PACKAGES[above] : undefined;
+    const above = [...this.classes.values()].flatMap((k) => [k.parent, ...k.traits]), named = this.files.flatMap((f) => [...f.uses.values()]);
+    for (const name of new Set([...above, ...named])) {
+      const known = name && !this.classes.has(name) ? PACKAGES[name] : undefined;
       if (known) this.scan({ path: known.place, namespace: "", uses: new Map(), tree: parser.parseCode(known.code, known.place), source: known.code, described: true });
     }
     // PostProxy::modelClass() and PostProxy::find() of the package Concord, which Bagisto and Krayin use, are those of Post.

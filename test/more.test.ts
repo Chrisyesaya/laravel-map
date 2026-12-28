@@ -258,3 +258,32 @@ for (const way of ["$this->note(...)", "self::note(...)", "[$this, 'note']", "[s
   { "app/Listeners/Sub.php": `class Sub { public function subscribe($events) { $events->listen('post.saved', ${way}); } public function note() { Tag::count(); } }` }), "tags"));
 test("listeners: names in $listen, and a method of a listener", () => assert.equal(listening("", "event('post.saved'); return 1;", {
   "app/Providers/EventServiceProvider.php": "class EventServiceProvider extends \\Illuminate\\Support\\ServiceProvider { protected $listen = ['post.saved' => ['App\\Listeners\\Note@other']]; }" }), "comments"));
+
+const RULES: [title: string, rules: string, expected: string, members?: string][] = [
+  ["in() with a query", "return ['a' => Rule::in(Post::pluck('title'))];", "posts r:title"],
+  ["requiredIf() with a function", "return ['a' => [Rule::requiredIf(fn () => Post::exists())]];", "posts"],
+  ["when(), with the rules it gives", "return ['a' => Rule::when(Post::exists(), ['exists:tags,name'])];", "posts | tags r:name"],
+  ["put together in steps", "$r = ['a' => 'required']; if (Post::exists()) { $r['b'] = 'exists:tags,name'; } return $r;", "posts | tags r:name"],
+  ["merged with those of another method", "return array_merge($this->base(), ['a' => 'exists:tags,name']);", "posts r:title | tags r:name", "private function base() { return ['c' => 'unique:posts,title']; }"],
+  ["different for each method", "return match ($this->method()) { 'POST' => ['a' => 'unique:posts,title'], default => ['a' => 'exists:tags,name'] };", "posts r:title | tags r:name"],
+  ["two returns", "if ($this->isMethod('POST')) { return ['a' => 'unique:posts,title']; } return ['a' => 'exists:tags,name'];", "posts r:title | tags r:name"],
+  ["exists() with more conditions", "return ['a' => Rule::exists('posts', 'title')->where('status', 1)->where(fn ($q) => $q->whereNull('views'))->withoutTrashed()];", "posts r:deleted_at,status,title,views"],
+  ["messages() with a query", "return ['a' => 'required'];", "tags r:name", "public function messages() { return ['a' => Tag::first()->name]; }"],
+  ["the model in the address", "return ['title' => Rule::unique('posts')->ignore($this->post->id)];", "posts r:id,title,user_id | users r:id,name", "public function authorize() { return $this->route('post')->user->name === 'x'; }"],
+  ["rules of a package", "return ['a' => \\Korridor\\LaravelModelValidationRules\\Rules\\UniqueEloquent::make(Tag::class, 'name', fn ($q) => $q->where('id', '>', 1))->ignore(1)];", "tags r:id,name"],
+  ["that cannot be known", "return config('rules');", "?"],
+];
+for (const [title, rules, expected, members = ""] of RULES) test(`rules: ${title}`, () => {
+  const bound = rules.includes("->post"); // a model in the address is read by its id
+  const { apis: [one] } = project({ "routes/api.php": `Route::put('/x${bound ? "/{post}" : ""}', [\\App\\Http\\Controllers\\X::class, 'x']);`, [`${C}X.php`]: `class X { public function x(\\App\\Http\\Requests\\R $request${bound ? ", Post $post" : ""}) { return 1; } }`,
+    "app/Http/Requests/R.php": `use Illuminate\\Validation\\Rule; use Korridor\\LaravelModelValidationRules\\Rules\\UniqueEloquent; class R extends \\Illuminate\\Foundation\\Http\\FormRequest { public function rules(): array { ${rules} } ${members} }`,
+    "database/migrations/2024_02_01_000000_d.php": Up("Schema::table('posts', function (Blueprint $t) { $t->softDeletes(); });") });
+  assert.equal(show(one), expected);
+});
+
+test("the same code behind two addresses gets the model of each", () => {
+  const { apis } = project({ "routes/api.php": "Route::put('/p/{item}', [\\App\\Http\\Controllers\\X::class, 'x']); Route::put('/t/{item}', [\\App\\Http\\Controllers\\X::class, 'y']);",
+    [`${C}X.php`]: "class X { public function x(Post $item) { return (new \\App\\Gone)->go(); } public function y(Tag $item) { return (new \\App\\Gone)->go(); } }",
+    "app/Gone.php": "class Gone { public function go() { return $this->in(); } private function in() { return request()->route('item')->delete(); } }" });
+  assert.deepEqual(apis.map(show), ["posts r:id d", "tags r:id d"]);
+});
