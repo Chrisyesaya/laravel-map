@@ -19,6 +19,9 @@ const h = (tag, props, ...children) => {
   return node;
 };
 const many = (n, one) => `${n} ${n === 1 ? one : `${one}s`}`;
+/** An address or a name of a class that may only break where a reader would pause. */
+const breaking = (text) => text.split(/(?<=[/\\@])/).flatMap((part, i) => (i ? [h("wbr"), part] : [part]));
+const short = (name) => name.split("\\").at(-1);
 const state = { tab: "apis", api: null, table: null, column: null, search: "", method: "", all: false };
 
 // -- tables for the diagram ----------------------------------------------------------
@@ -113,8 +116,8 @@ const addsUnnamed = (steps) => steps.some((s) => (s.kind === "create" && !s.tabl
 function apiView(api) {
   const changed = own(api).filter((t) => t.write.length || t.actions.includes("delete"));
   return [
-    h("header", null, h("h1", null, method(api.method), " ", h("span", { class: "code" }, api.uri)),
-      h("p", { class: "muted" }, api.handler, " · ", place(api), api.middleware.length > 0 && ` · ${api.middleware.join(", ")}`),
+    h("header", null, h("h1", null, method(api.method), " ", h("span", { class: "code" }, breaking(api.uri))),
+      h("p", { class: "muted" }, breaking(api.handler), " · ", place(api), api.middleware.length > 0 && [" · ", h("span", { title: api.middleware.join("\n") }, `after ${api.middleware.map(short).join(", ")}`)]),
       h("p", null, changed.length ? ["Changes ", changed.map((t, i) => [i > 0 && ", ", h("button", { class: "table", type: "button", onclick: () => openTable(t.name) }, t.name)])] : addsUnnamed(api.steps) ? "Adds to a table that the project does not name" : "Changes nothing",
         `, uses ${many(own(api).length, "table")}.`),
       api.unsure > 0 && h("p", { class: "warn" }, `${many(api.unsure, "place")} could not be followed for certain. Look for “Not certain” below.`),
@@ -127,7 +130,7 @@ function tableView(name) {
   const table = byName.get(name), uses = DATA.apis.map((api) => ({ api, use: api.tables.find((t) => t.name === name) })).filter((u) => u.use && !u.use.middleware);
   const checks = DATA.apis.filter((a) => a.tables.some((t) => t.name === name && t.middleware)).length;
   const hit = (use, kind) => (state.column ? use[kind].includes(state.column) : use[kind].length > 0);
-  const row = ({ api, use }, kind) => h("li", null, h("button", { class: "api", type: "button", onclick: () => openApi(api) }, method(api.method), h("span", { class: "code" }, api.uri)),
+  const row = ({ api, use }, kind) => h("li", null, h("button", { class: "api", type: "button", onclick: () => openApi(api) }, method(api.method), h("span", { class: "code" }, breaking(api.uri))),
     kind !== "delete" && !state.column && h("span", { class: "muted" }, use[kind].join(", ")));
   const section = (title, list, kind) => h("section", null, h("h2", null, title, h("span", { class: "muted" }, ` ${list.length}`)),
     list.length ? h("ul", { class: "uses" }, list.map((u) => row(u, kind))) : h("p", { class: "muted" }, "No API"));
@@ -147,21 +150,49 @@ function tableView(name) {
 // -- around it -------------------------------------------------------------------------
 const method = (name) => h("span", { class: `method ${name.toLowerCase()}` }, name);
 const list = h("div", { class: "list" }), main = h("main", { tabindex: "-1" });
-const search = h("input", { type: "search", placeholder: "Search", "aria-label": "Search", oninput: (e) => { state.search = e.target.value.toLowerCase(); drawList(); } });
+const search = h("input", { type: "search", "aria-label": "Search", "aria-keyshortcuts": "/", oninput: () => { state.search = search.value.trim().toLowerCase(); drawList(); } });
+const found = h("p", { class: "found muted", role: "status" });
 const tabs = h("div", { class: "tabs", role: "tablist" });
 
-const count = (table) => DATA.apis.filter((a) => own(a).some((u) => u.name === table.name)).length;
+const counts = new Map();
+for (const api of DATA.apis) for (const { name } of own(api)) counts.set(name, (counts.get(name) ?? 0) + 1);
+const count = (table) => counts.get(table.name) ?? 0;
+/** What the search looks in, and the APIs of each controller together, in the order of the routes. */
+const byController = Map.groupBy(DATA.apis, (a) => (a.handler.includes("@") ? a.handler.split("@")[0] : "Without a controller"));
+const said = new Map(DATA.apis.map((a) => [a, `${a.id} ${a.handler} ${a.tables.map((t) => t.name).join(" ")}`.toLowerCase()]));
+const ordered = [...DATA.tables].sort((x, y) => count(y) - count(x) || x.name.localeCompare(y.name));
+/** The buttons in the list, by their API or table. They stay when only another one is opened, and with them the focus. */
+let items = new Map(), listed = null;
 function drawList() {
+  const now = `${state.tab} ${state.search}`, current = state.tab === "apis" ? state.api : state.table;
+  if (listed !== now) { listed = now; fillList(); }
+  list.querySelector("[aria-current]")?.removeAttribute("aria-current");
+  items.get(current)?.setAttribute("aria-current", "true");
+}
+function fillList() {
+  items = new Map();
+  const item = (key, open, ...inside) => { const button = h("button", { class: "item", type: "button", onclick: open }, inside); items.set(key, button); return button; };
   tabs.replaceChildren(...[["apis", `APIs ${DATA.apis.length}`], ["tables", `Tables ${DATA.tables.length}`]].map(([key, label]) =>
     h("button", { type: "button", role: "tab", "aria-selected": String(state.tab === key), onclick: () => { if (key === "apis") openApi(state.api ?? DATA.apis[0]); else openTable(state.table ?? DATA.tables[0]?.name); } }, label)));
-  const words = state.search;
-  list.replaceChildren(...(state.tab === "apis"
-    ? DATA.apis.filter((a) => `${a.id} ${a.handler} ${a.tables.map((t) => t.name).join(" ")}`.toLowerCase().includes(words)).map((a) =>
-      h("button", { class: "item", type: "button", "aria-current": a === state.api ? "true" : null, onclick: () => openApi(a) }, method(a.method), h("span", { class: "code" }, a.uri), a.unsure > 0 && h("span", { class: "dot", title: "Partly uncertain" })))
-    : [...DATA.tables].sort((x, y) => count(y) - count(x) || x.name.localeCompare(y.name)).filter((t) => `${t.name} ${t.columns.map((c) => c.name).join(" ")}`.toLowerCase().includes(words)).map((t) =>
-      h("button", { class: "item", type: "button", "aria-current": t.name === state.table ? "true" : null, onclick: () => openTable(t.name) }, h("span", { class: "code" }, t.name),
-        h("span", { class: "muted" }, many(count(t), "API"))))));
+  const words = state.search, has = (text) => words.split(/\s+/).every((word) => text.includes(word));
+  const apiItem = (a) => item(a, () => openApi(a), method(a.method), h("span", { class: "code" }, breaking(a.uri)), a.unsure > 0 && h("span", { class: "dot", role: "img", "aria-label": "Partly uncertain", title: "Partly uncertain" }));
+  const tableItem = (t) => item(t.name, () => openTable(t.name), h("span", { class: "code" }, t.name), h("span", { class: "muted" }, many(count(t), "API")));
+  let shown, all;
+  if (state.tab === "apis") {
+    all = DATA.apis.length;
+    const groups = [...byController].map(([name, apis]) => [name, apis.filter((a) => has(said.get(a)))]).filter(([, apis]) => apis.length);
+    shown = groups.reduce((n, [, apis]) => n + apis.length, 0);
+    list.replaceChildren(...groups.flatMap(([name, apis]) => [h("h2", null, name), ...apis.map(apiItem)]));
+  } else {
+    const tables = ordered.filter((t) => has(`${t.name} ${t.columns.map((c) => c.name).join(" ")}`.toLowerCase()));
+    all = ordered.length;
+    shown = tables.length;
+    list.replaceChildren(...tables.map(tableItem));
+  }
+  search.placeholder = state.tab === "apis" ? "Address, controller or table" : "Table or column";
+  found.replaceChildren(...(!words ? [] : shown ? [`${shown} of ${all}`] : [`Nothing matches “${search.value.trim()}”. `, h("button", { class: "link", type: "button", onclick: clear }, "Clear the search")]));
 }
+function clear() { search.value = state.search = ""; drawList(); search.focus(); }
 function draw() {
   hovered = null;
   drawList();
@@ -169,22 +200,27 @@ function draw() {
   drawTables();
 }
 const top = () => { main.scrollTop = 0; };
+const reveal = () => list.querySelector("[aria-current]")?.scrollIntoView({ block: "nearest" });
 /** Where the reader has been, for the way back. */
 const trail = [];
 function visit(place) {
-  if (!editor) { history.replaceState(null, "", place.api ? `#${encodeURIComponent(place.api)}` : `#table:${encodeURIComponent(place.table)}`); return; }
+  if (!editor) { // so that the back button of the browser leads to the place before
+    const hash = place.api ? `#${encodeURIComponent(place.api)}` : `#table:${encodeURIComponent(place.table)}`;
+    if (hash !== location.hash) history[location.hash ? "pushState" : "replaceState"](null, "", hash);
+    return;
+  }
   if (JSON.stringify(trail.at(-1)) !== JSON.stringify(place)) trail.push(place);
   editor.postMessage({ show: place });
 }
 const go = (place) => { if (place?.table) openTable(place.table); else openApi(DATA.apis.find((a) => a.id === place?.api)); };
 function back() { trail.pop(); go(trail.at(-1)); }
-function openApi(api) { if (!api) return; Object.assign(state, { tab: "apis", api }); visit({ api: api.id }); draw(); top(); }
-function openTable(name) { if (!byName.has(name)) return; if (state.table !== name) state.column = null; Object.assign(state, { tab: "tables", table: name }); visit({ table: name }); draw(); top(); }
+function openApi(api) { if (!api) return; Object.assign(state, { tab: "apis", api }); visit({ api: api.id }); draw(); top(); reveal(); }
+function openTable(name) { if (!byName.has(name)) return; if (state.table !== name) state.column = null; Object.assign(state, { tab: "tables", table: name }); visit({ table: name }); draw(); top(); reveal(); }
 
 const everything = h("label", { class: "check" }, h("input", { type: "checkbox", onchange: (e) => { state.all = e.target.checked; drawTables(); } }), "Show all tables");
 document.body.append(...[
-  !editor && h("aside", null, h("div", { class: "brand" }, h("strong", null, DATA.project), h("small", null, "Laravel Map")), tabs, search, list,
-    DATA.problems.length > 0 && h("details", { class: "problems" }, h("summary", null, many(DATA.problems.length, "file or line"), " could not be read"), h("ul", null, DATA.problems.map((p) => h("li", null, p.text, " ", h("span", { class: "muted" }, `${p.file}:${p.line}`))))),
+  !editor && h("aside", null, h("div", { class: "brand" }, h("strong", null, DATA.project), h("small", null, "Laravel Map")), tabs, search, found, list,
+    DATA.problems.length > 0 && h("details", { class: "problems" }, h("summary", null, `${DATA.problems.length} ${DATA.problems.length === 1 ? "place" : "places"} could not be read`), h("ul", null, DATA.problems.map((p) => h("li", null, p.text, " ", h("span", { class: "muted" }, `${p.file}:${p.line}`))))),
     DATA.guards.length > 0 && h("details", { class: "problems" }, h("summary", null, many(DATA.guards.length, "place"), DATA.guards.length === 1 ? " that runs before APIs is not certain" : " that run before APIs are not certain"), h("p", { class: "muted" }, "Middleware and constructors of controllers run before many APIs, so they are listed here once."),
       h("ul", null, DATA.guards.map((g) => h("li", null, g.text, " ", h("span", { class: "muted" }, `${g.file}:${g.line}, before ${many(g.apis, "API")}`))))),
     DATA.unreached.length > 0 && h("details", { class: "problems" }, h("summary", null, many(DATA.unreached.length, "method"), DATA.unreached.length === 1 ? " uses" : " use", " tables outside the APIs"), h("p", { class: "muted" }, "No API was found that leads here: a command, scheduled work, code that nothing calls, or a call that could not be followed."),
@@ -204,7 +240,24 @@ if (editor) {
   if (before && JSON.stringify(before.place) === JSON.stringify(trail.at(-1))) main.scrollTop = before.scroll;
 }
 
-const wanted = decodeURIComponent(location.hash.slice(1));
-if (editor) { if (!trail.length) draw(); }
-else if (wanted.startsWith("table:") && byName.has(wanted.slice(6))) openTable(wanted.slice(6));
-else { state.api = DATA.apis.find((a) => a.id === wanted) ?? DATA.apis[0] ?? null; draw(); }
+/** Opens what the address of the page names, or else the first API. */
+function fromAddress() {
+  const wanted = decodeURIComponent(location.hash.slice(1));
+  if (wanted.startsWith("table:") && byName.has(wanted.slice(6))) openTable(wanted.slice(6));
+  else if (DATA.apis.length) openApi(DATA.apis.find((a) => a.id === wanted) ?? DATA.apis[0]);
+  else draw();
+}
+if (editor) { if (!trail.length) draw(); } else {
+  fromAddress();
+  addEventListener("popstate", fromAddress);
+  addEventListener("keydown", (e) => {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.key === "/" && e.target !== search) { e.preventDefault(); search.select(); }
+    if (e.key === "Escape" && e.target === search && state.search) { e.preventDefault(); clear(); }
+    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+    const all = [...items.values()], at = all.indexOf(e.target), next = e.target === search ? 0 : at + (e.key === "ArrowDown" ? 1 : -1);
+    if (e.target !== search && at === -1 || e.target === search && e.key === "ArrowUp") return;
+    e.preventDefault();
+    (next < 0 ? search : all[Math.min(next, all.length - 1)])?.focus();
+  });
+}
