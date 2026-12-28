@@ -124,6 +124,12 @@ const cases: [name: string, body: string, expected: string, files?: Record<strin
   ["a part of a JSON column, and a column with its table", "Post::where('id', 1)->update(['body->x' => 1]); Post::find(2)->update(['posts.title' => 1]); return 1;", "posts r:id w:body"],
   ["ofMany() with columns and a condition", "return Post::first()->last;", "comments r:body,id,post_id,user_id | posts", P("public function last() { return $this->hasOne(Comment::class)->ofMany(['body' => 'max', 'id' => 'max'], fn ($q) => $q->where('user_id', 1)); }")],
   ["latestOfMany() by a column", "return Post::first()->last;", "comments r:body,post_id | posts", P("public function last() { return $this->hasOne(Comment::class)->latestOfMany('body'); }")],
+  ["what an event sends to the browser", "broadcast(new Ev(Post::first())); return 1;", "posts r:title | tags", { "app/Http/Controllers/Ev.php": "class Ev implements \\Illuminate\\Contracts\\Broadcasting\\ShouldBroadcast { public function __construct(public Post $p) {} public function broadcastWith() { return ['t' => $this->p->title, 'n' => Tag::count()]; } }" }],
+  ["middleware of a job, and failed()", "J1::dispatch(); return 1;", "posts | tags", { "app/Http/Controllers/J1.php": "class J1 { use \\Illuminate\\Foundation\\Bus\\Dispatchable; public function middleware() { return [new Mw]; } public function handle() { } public function failed($e) { Tag::count(); } }", "app/Http/Controllers/Mw.php": "class Mw { public function handle($j, $next) { Post::count(); $next($j); } }" }],
+  ["fresh() with relations", "$p = Post::first(); return $p->fresh(['comments'])->title;", "comments r:post_id | posts r:id,title"],
+  ["$post->views++", "$p = Post::lockForUpdate()->find(1); $p->views++; $p->save(); return 1;", "posts r:id,views w:views"],
+  ["+=, .= and ??= on a column", "$p = Post::find(1); $p->views += 2; $p->title .= 'x'; $p->status ??= 1; $p->save(); return 1;", "posts r:id,status,title,views w:status,title,views"],
+  ["a column of $post->user, saved later", "$p = Post::find(1); $p->user->name = 'x'; $p->user->save(); return 1;", "posts r:id,user_id | users r:id w:name"],
 ];
 for (const [name, body, expected, files, members] of cases) test(name, () => assert.equal(show(api(body, files, members)), expected));
 

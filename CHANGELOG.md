@@ -24,6 +24,8 @@ Found in hi.events, Lychee, Coolify and Laravel.io:
 - Other columns that `setTitleAttribute()` or the setter of `title(): Attribute` sets, and columns that its getter uses.
 - `firstOrNew()`, `findOrNew()` and `make()` on a relation, parts of a JSON column as in `'options->theme'`, `ofMany()`,
   `Arr::only()` and `array_fill_keys()`.
+- `$post->views++`, a column of `$post->user` that is saved later, what `broadcastWith()` of an event asks for, and the
+  middleware of a job.
 - Names of tables are now made from models by the rules of Laravel itself. `Configs`, `SongAnalysis` and `Media` led to
   tables that do not exist, such as `configses`, in all 439 APIs of Lychee.
 - `a IS DISTINCT FROM b` in SQL: the column after it was shown as a table.
