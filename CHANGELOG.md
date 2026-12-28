@@ -109,6 +109,9 @@ Found in Koel, Monica, BookStack, Crater and Firefly III:
 
 - Very large projects are read in less time: Invoice Ninja, the largest that was tried, in 205 seconds instead of 334 on the
   same machine, while more of it is followed.
+- An API opens with its own steps. Middleware and the constructor of the controller, which are the same for nearly every
+  API, wait behind one line. *Next* leads from one place that is not certain to the next, and opens the steps around it.
+- Steps that lie deep inside others keep to the width of the page.
 - In VS Code, saving a file that does not change the map, such as a test, a view or one without a change, no longer follows
   every API again. In Snipe-IT that takes 3 seconds instead of 17, in the background.
 - Places in middleware and in constructors of controllers that are not certain are listed once, and no longer counted for

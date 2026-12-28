@@ -6,6 +6,7 @@ import { Tracer } from "./flow.ts";
 import type { Step } from "./flow.ts";
 
 export interface Api { id: string; method: string; uri: string; handler: string; file: string; line: number; /** The method that answers. */ target: { file: string; line: number } | null; middleware: string[]; steps: Step[];
+  /** How many of the first steps run before its method: middleware, and the constructor of its controller. */ before: number;
   tables: { name: string; read: string[]; write: string[]; sent: string[]; actions: string[]; middleware: boolean }[];
   /** How far this API could be followed. "cut": it makes more calls than are followed. "failed": this tool broke off.
    * "missing": its method or controller does not exist. Everything else that is not known makes it "uncertain". */ state: "complete" | "uncertain" | "cut" | "failed" | "missing";
@@ -59,7 +60,7 @@ export function analyze(root: string, name: string, remember = true, /** Called 
       const method = handler.kind === "method" ? project.method(handler.klass, handler.method) : null;
       return { target: method ? { file: method.owner.file.path, line: method.node.loc.start.line } : null, id: `${route.method} ${route.uri}`, method: route.method, uri: route.uri, middleware: route.middleware, file: route.file.path, line: route.line,
         handler: handler.kind === "method" ? `${handler.klass.split("\\").at(-1)}@${handler.method}` : handler.kind === "closure" ? "closure" : handler.text,
-        steps: flow.steps, state: failed ? "failed" : flow.cut ? "cut" : unsure ? "uncertain" : handler.kind === "method" && !method ? "missing" : "complete", unsure, unsureBefore: before.size,
+        steps: flow.steps, state: failed ? "failed" : flow.cut ? "cut" : unsure ? "uncertain" : handler.kind === "method" && !method ? "missing" : "complete", unsure, unsureBefore: before.size, before: flow.guards,
         tables: [...[...flow.tables].map((t) => [...t, false] as const), ...[...flow.middleware].map((t) => [...t, true] as const)].map(([table, u, middleware]) => ({ name: table, middleware, read: [...u.read].sort(), write: [...u.write].sort(), sent: [...u.sent].sort(), actions: [...u.actions] })) };
     }),
     tables: [...schema.tables.values()].map((t) => ({ name: t.name, model: owner.get(t.name) ?? null, inferred: Boolean(t.inferred), place: [t.connection, t.path].filter(Boolean).join(" · "), columns: [...t.columns.values()] })),

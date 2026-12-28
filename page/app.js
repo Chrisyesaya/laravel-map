@@ -20,7 +20,7 @@ const h = (tag, props, ...children) => {
 };
 const many = (n, one) => `${n} ${n === 1 ? one : `${one}s`}`;
 /** An address or a name of a class that may only break where a reader would pause. */
-const breaking = (text) => text.split(/(?<=[/\\@])/).flatMap((part, i) => (i ? [h("wbr"), part] : [part]));
+const breaking = (text) => text.split(/(?<=[/\\@]|::)/).flatMap((part, i) => (i ? [h("wbr"), part] : [part]));
 const short = (name) => name.split("\\").at(-1);
 const state = { tab: "apis", api: null, table: null, column: null, search: "", method: "", all: false };
 
@@ -93,12 +93,13 @@ const size = (steps) => steps.reduce((n, s) => { if (!sizes.has(s)) sizes.set(s,
 function folding(title, steps, open) {
   const box = h("details", { open, class: "inside" }, h("summary", null, title)), fill = () => { if (box.open && box.children.length === 1) box.append(flowView(steps)); };
   box.addEventListener("toggle", fill);
+  box.unfold = () => { box.open = true; fill(); }; // "toggle" comes later, and this is needed at once
   fill();
   return box;
 }
 function stepView(step) {
   const inner = step.steps?.length > 0, folded = inner && (["call", "job", "event", "observer"].includes(step.kind) && size(step.steps) > 8 || step.kind === "auth");
-  const box = h("div", { class: "box" }, h("div", { class: "line" }, h("span", { class: "kind" }, NAMES[step.kind]), h("span", { class: ["if", "loop", "leave"].includes(step.kind) ? "text code" : "text" }, ["respond", "stop"].includes(step.kind) ? step.text.replace(/^(Answer|Stop) /, "") : step.text), place(step)), columns(step),
+  const box = h("div", { class: "box" }, h("div", { class: "line" }, h("span", { class: "kind" }, NAMES[step.kind]), h("span", { class: ["if", "loop", "leave"].includes(step.kind) ? "text code" : "text" }, ["respond", "stop"].includes(step.kind) ? breaking(step.text.replace(/^(Answer|Stop) /, "")) : breaking(step.text)), place(step)), columns(step),
     step.sql && h("details", { class: "sql" }, h("summary", null, "SQL"), h("pre", null, step.sql)));
   const item = h("li", { class: `step ${GROUP[step.kind] ?? ""}` }, box,
     inner && folding(step.kind === "if" ? "then" : step.kind === "transaction" ? "inside the transaction" : step.kind === "loop" ? "each time" : many(size(step.steps), "step"), step.steps, !folded));
@@ -110,19 +111,52 @@ function stepView(step) {
 }
 const flowView = (steps) => h("ol", { class: "flow" }, steps.map(stepView));
 
+/** The way to each place that is not certain, as numbers of steps, each place once however often the code comes by. */
+function doubts(steps, way = [], found = new Map(), seen = new Set()) {
+  steps.forEach((s, i) => {
+    if (seen.has(s)) return;
+    seen.add(s);
+    const key = `${s.file}:${s.line} ${s.text}`;
+    if (s.kind === "unsure" && !found.has(key)) found.set(key, [...way, i]);
+    doubts(s.steps ?? [], [...way, i], found, seen);
+  });
+  return found;
+}
+/** Opens what is folded on the way to a step, and shows it. */
+function showStep(flow, way) {
+  let item;
+  for (const i of way) {
+    if (item) { const box = item.querySelector(":scope > .inside"); box.unfold(); flow = box.querySelector(":scope > .flow"); }
+    item = flow.children[i];
+  }
+  main.querySelector(".here")?.classList.remove("here");
+  item.classList.add("here");
+  item.scrollIntoView({ block: "center" });
+}
+/** Leads from one place that is not certain to the next. In a large API they are far apart, inside steps that are folded. */
+function doubtBar(api, flow) {
+  const ways = [...doubts(api.steps.slice(api.before)).values()];
+  let at = -1;
+  const go = (by) => { at = (at + by + ways.length) % ways.length; where.textContent = `${at + 1} of ${ways.length}`; before.hidden = ways.length < 2; showStep(flow, ways[at]); };
+  const where = h("span", { role: "status" }), before = h("button", { type: "button", hidden: true, onclick: () => go(-1) }, "Previous");
+  return h("div", { class: "warn" }, h("span", { class: "text" }, `${many(ways.length, "place")} ${ways.length === 1 ? "is" : "are"} not certain`), where, before, h("button", { type: "button", onclick: () => go(1) }, ways.length < 2 ? "Show" : "Next"));
+}
+
 /** A step that adds something to a table whose name is not known, such as an API token. */
 const addsUnnamed = (steps) => steps.some((s) => (s.kind === "create" && !s.table) || addsUnnamed(s.steps ?? []));
 
 function apiView(api) {
-  const changed = own(api).filter((t) => t.write.length || t.actions.includes("delete"));
+  const changed = own(api).filter((t) => t.write.length || t.actions.includes("delete")), before = api.steps.slice(0, api.before), flow = flowView(api.steps.slice(api.before));
+  // Nearly every API of a project has the same middleware, so it waits behind one line.
+  const said = `Before it: ${many(before.length, "step")} of middleware or the constructor${api.unsureBefore ? `, with ${many(api.unsureBefore, "place")} that could not be followed for certain` : ""}`;
   return [
     h("header", null, h("h1", null, method(api.method), " ", h("span", { class: "code" }, breaking(api.uri))),
       h("p", { class: "muted" }, breaking(api.handler), " · ", place(api), api.middleware.length > 0 && [" · ", h("span", { title: api.middleware.join("\n") }, `after ${api.middleware.map(short).join(", ")}`)]),
       h("p", null, changed.length ? ["Changes ", changed.map((t, i) => [i > 0 && ", ", h("button", { class: "table", type: "button", onclick: () => openTable(t.name) }, t.name)])] : addsUnnamed(api.steps) ? "Adds to a table that the project does not name" : "Changes nothing",
-        `, uses ${many(own(api).length, "table")}.`),
-      api.unsure > 0 && h("p", { class: "warn" }, `${many(api.unsure, "place")} could not be followed for certain. Look for “Not certain” below.`),
-      api.unsureBefore > 0 && h("p", { class: "muted" }, `${many(api.unsureBefore, "place")} in the code before it (middleware, or the constructor) could not be followed for certain.`)),
-    api.steps.length ? flowView(api.steps) : h("p", { class: "empty" }, "Nothing was found in this API."),
+        `, uses ${many(own(api).length, "table")}.`)),
+    api.unsure > 0 && doubtBar(api, flow),
+    before.length > 0 && folding(said, before, false),
+    flow.children.length ? flow : h("p", { class: "empty" }, before.length ? "Nothing was found in the method itself." : "Nothing was found in this API."),
   ];
 }
 
