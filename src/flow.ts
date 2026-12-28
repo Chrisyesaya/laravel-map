@@ -200,6 +200,10 @@ export class Tracer {
   listeners = new Map<string, string[]>();
   /** Functions that providers give to Event::listen and Gate::define, and the policies that they name. */
   private heard = new Map<string, Value[]>();
+  /** Listeners of names with "*" in them. */
+  private wild: { pattern: string; fits: RegExp; run: string | Value }[] = [];
+  /** Places that listen to an event whose name cannot be known. */
+  private loose: { file: string; line: number }[] = [];
   private gates = new Map<string, Value>();
   private policies = new Map<string, string>();
   /** Functions that were made and may use a table, but did not run yet. */
@@ -264,14 +268,21 @@ export class Tracer {
   /** Interfaces bound to classes, and listeners of events. */
   private readProviders(): void {
     for (const file of this.project.files) {
+      const seen = new Set<Node>();
       for (const node of walk(file.tree)) {
+        if (node.kind === "foreach" && node.source.kind === "array" && node.value.kind === "variable") { // foreach (["a", "b"] as $event) Event::listen($event, C::class)
+          for (const call of walk(node.body)) if (call.kind === "call" && text(call.what.offset) === "listen") {
+            seen.add(call);
+            for (const item of node.source.items) if (item) this.readListener(file, call, new Map([[node.value.name, item.value], ...(node.key?.kind === "variable" && item.key ? [[node.key.name, item.key] as [string, Node]] : [])]));
+          }
+        }
         if (node.kind === "call" && ["bind", "singleton", "scoped", "bindIf"].includes(text(node.what.offset))) {
           const [a, b] = args(node);
           const target = this.madeBy(file, b);
           if (a?.kind === "staticlookup" && target) this.bindings.set(this.project.resolve(file, a.what), target);
           if (isString(a) && target) this.bindings.set(a.value, target);
         }
-        if (node.kind === "call") this.readListener(file, node);
+        if (node.kind === "call" && !seen.has(node)) this.readListener(file, node);
         if (node.kind === "property" && text(node.name) === "policies" && node.value?.kind === "array") {
           for (const item of node.value.items) if (item?.key?.kind === "staticlookup" && item.value.kind === "staticlookup") this.policies.set(this.project.resolve(file, item.key.what), this.project.resolve(file, item.value.what));
         }
@@ -285,9 +296,12 @@ export class Tracer {
         }
         if (node.kind === "property" && text(node.name) === "listen" && node.value?.kind === "array") {
           for (const { key, value } of node.value.items) {
-            if (key?.kind !== "staticlookup") continue;
-            const list = [...walk(value)].filter((n) => n.kind === "staticlookup").map((n) => this.project.resolve(file, n.what));
-            this.listeners.set(this.project.resolve(file, key.what), list);
+            const event = key && this.project.literal(file, key);
+            if (!event) continue;
+            for (const one of value.kind === "array" ? value.items.map((i: Node) => i?.value) : [value]) {
+              const [klass, method] = one?.kind === "array" ? one.items.map((i: Node) => this.project.literal(file, i?.value)) : [this.project.literal(file, one)];
+              if (klass) this.listen(event, method && method !== "handle" ? `${klass}@${method}` : klass);
+            }
           }
         }
       }
@@ -310,20 +324,31 @@ export class Tracer {
   }
 
   private listen(event: string, listener: string): void {
+    if (event.includes("*")) { this.wildly(event, listener); return; }
     const known = this.listeners.get(event) ?? [];
     if (!known.includes(listener)) this.listeners.set(event, [...known, listener]);
   }
 
+  private wildly(pattern: string, run: string | Value): void {
+    this.wild.push({ pattern, fits: new RegExp(`^${pattern.split("*").map((p) => p.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join(".*")}$`, "s"), run });
+  }
+
   /** Event::listen(A::class, B::class), Gate::define("name", fn () => ...) and Gate::policy(A::class, B::class). */
-  private readListener(file: File, node: Node): void {
+  private readListener(file: File, node: Node, vars = new Map<string, Node>()): void {
     const name = text(node.what.offset), [a, b] = args(node), on = node.what.kind === "staticlookup" ? short(text(node.what.what)) : text(node.what.what);
     const held = (n: Node): Value | null => (n?.kind === "closure" || n?.kind === "arrowfunc" ? { is: "function", node: n, scope: new Scope(file, null, null) } : null);
-    if (name === "listen" && (on === "Event" || on === "events")) {
-      const type = !b && held(a) ? a.arguments[0]?.type : null, event = type?.kind === "name" ? this.project.resolve(file, type) : this.project.literal(file, a), made = held(b ?? a);
-      if (!event) return;
-      if (made) { this.heard.set(event, [...(this.heard.get(event) ?? []), made]); return; }
-      const [klass, method] = b?.kind === "array" ? b.items.map((i: Node) => this.project.literal(file, i?.value)) : [this.project.literal(file, b)];
-      if (klass) this.listen(event, method && method !== "handle" ? `${klass}@${method}` : klass);
+    const { what } = node.what, events = on === "Event" || /^(events|dispatcher)$/i.test(on) || (what?.kind === "offsetlookup" && isString(what.offset) && what.offset.value === "events") || (what?.kind === "call" && isString(args(what)[0]) && args(what)[0].value === "events");
+    if (name === "listen" && events) {
+      const run = b ?? a, made = held(run) ?? (run?.kind === "call" ? held(args(run)[0]) : null), type = !b && made?.is === "function" ? made.node.arguments[0]?.type : null; // also queueable(function ...)
+      const literal = (n: Node) => this.project.literal(file, n, vars);
+      const names: (string | null)[] = type ? (type.kind === "uniontype" ? type.types : [type]).map((t: Node) => (t.kind === "name" ? this.project.resolve(file, t) : null)) : a?.kind === "array" ? a.items.map((i: Node) => literal(i?.value)) : [literal(a)];
+      const [klass, method] = b?.kind === "array" ? b.items.map((i: Node) => literal(i?.value)) : [literal(b)];
+      for (const event of names) {
+        if (!event) { this.loose.push({ file: file.path, line: node.loc.start.line }); continue; }
+        if (made && event.includes("*")) this.wildly(event, made);
+        else if (made) this.heard.set(event, [...(this.heard.get(event) ?? []), made]);
+        else if (klass) this.listen(event, method && method !== "handle" ? `${klass}@${method}` : klass);
+      }
     }
     if (name === "macro" && isString(a) && held(b)) this.macros.set(a.value, { file, node: b });
     if (on === "Route" && name === "bind" && isString(a) && held(b)) this.binders.set(a.value, { file, node: b });
@@ -830,7 +855,7 @@ export class Tracer {
     if (/^Illuminate\\(Contracts\\Auth\\Authenticatable|Foundation\\Auth\\User)$/.test(name)) { const user = this.user(); return user.is === "other" ? null : user; } // who is logged in
     if (/^Illuminate\\Database\\(DatabaseManager|\w*Connection|Connection(Resolver)?Interface)$/.test(name)) return { is: "connection", name: "" }; // the same as DB
     if (/^Illuminate\\(Contracts\\)?Mail\\(Mailer|MailQueue|Factory|MailManager)$|\\AnonymousNotifiable$/.test(name)) return { is: "class", klass: "Illuminate\\Support\\Facades\\Mail" };
-    if (/^Illuminate\\(Contracts\\)?(Foundation\\Application|Container\\Container)$/.test(name)) return { is: "object", klass: name, props: new Map() }; // $app->make(...)
+    if (/^Illuminate\\(Contracts\\)?(Foundation\\Application|Container\\Container|Events\\Dispatcher)$/.test(name)) return { is: "object", klass: name, props: new Map() }; // $app->make(...)
     if (name === "Illuminate\\Http\\Request") return { is: "request", klass: null, rules: null };
     if (/^Illuminate\\.*Collection$/.test(name)) return { is: "array", keys: null, items: new Map(), each: UNKNOWN };
     if (this.project.is(name, "FormRequest")) return { is: "request", klass: name, rules: null };
@@ -1702,7 +1727,7 @@ export class Tracer {
       else this.at({ kind: "if", text: name === "abort_if" ? source(test) : `not (${source(test)})`, steps: this.inside(() => this.at(stop, scope, node)) }, scope, node);
       return OTHER;
     }
-    if (name === "event" || name === "broadcast") { this.event(given[0], scope, node); return OTHER; }
+    if (name === "event" || name === "broadcast") { this.event(given[0], scope, node, given[1]); return OTHER; }
     if (name === "dispatch" || name === "dispatch_sync") { this.job(this.eval(given[0], scope), scope, node); return OTHER; }
     if (name === "app" || name === "resolve") return given.length ? this.resolved(this.eval(given[0], scope)) : { is: "class", klass: "App" };
     const own = this.project.functions.get(this.project.resolve(scope.file, node.what).toLowerCase()) ?? this.project.functions.get(name.toLowerCase());
@@ -1754,6 +1779,7 @@ export class Tracer {
 
   private resolved(value: Value): Value {
     if (texts(value).length === 1 && texts(value)[0] === "db" && !this.bindings.has("db")) return { is: "connection", name: "" };
+    if (texts(value).length === 1 && texts(value)[0] === "events" && !this.bindings.has("events")) return { is: "object", klass: "Illuminate\\Contracts\\Events\\Dispatcher", props: new Map() };
     const named = texts(value).filter((t) => this.bindings.has(t)), made = [...this.classesOf(value), ...named].map((klass) => this.make(klass, []));
     return made.length ? either(made) : UNKNOWN;
   }
@@ -1854,7 +1880,7 @@ export class Tracer {
     if (last === "Storage" && /^(disk|drive|cloud|build|fake)$/.test(name)) { given.forEach((a) => this.eval(a, scope)); return { is: "object", klass: "Illuminate\\Filesystem\\FilesystemAdapter", props: new Map() }; }
     if (last === "Mail" && /^(to|cc|bcc|mailer|locale)$/.test(name)) { given.forEach((a) => this.eval(a, scope)); return { is: "class", klass }; }
     if (last === "Mail" || last === "Notification") return this.mail(node, scope, given);
-    if (last === "Event" && name === "dispatch") { this.event(given[0], scope, node); return OTHER; }
+    if (last === "Event" && /^(dispatch|until)$/.test(name)) { this.event(given[0], scope, node, given[1]); return OTHER; }
     if ((last === "Bus" || last === "Queue") && ["dispatch", "push", "dispatchSync"].includes(name)) { this.job(this.eval(given[0], scope), scope, node); return OTHER; }
     if (last === "Bus" && ["chain", "batch"].includes(name)) { const jobs = this.eval(given[0], scope); for (const one of jobs.is === "array" ? jobs.list ?? [] : [jobs]) this.job(one, scope, node); return OTHER; }
     if (last === "Gate" && ["authorize", "allows", "denies", "check"].includes(name)) { this.authorize(given, scope, node); return OTHER; }
@@ -2128,6 +2154,7 @@ export class Tracer {
     if (owner.is === "object") {
       if (name === "authorize") { this.authorize(given, scope, node); return OTHER; }
       if (name === "validate" && given[1] && !this.project.method(owner.klass, name)) return { is: "array", keys: this.anyRules(given[1], scope, node), items: new Map() };
+      if (/\\Events\\Dispatcher$/.test(owner.klass) && /^(dispatch|until)$/.test(name)) { this.event(given[0], scope, node, given[1]); return OTHER; }
       if ((name === "dispatch" || name === "dispatchSync") && !this.project.method(owner.klass, name)) { this.job(this.eval(given[0], scope), scope, node); return OTHER; }
       const found = this.project.method(owner.klass, name);
       if (found) return this.inline(found, owner, node.arguments, scope, node);
@@ -3073,31 +3100,43 @@ export class Tracer {
     this.at({ kind: "job", text: `${short(job.klass)}${queued ? ", later in the queue" : ""}`, steps }, scope, node);
   }
 
-  private event(node: Node, scope: Scope, at: Node): void {
-    const value = this.eval(node, scope);
+  /** What starts when an event is sent. One that is a text gets its values apart: event("post.saved", [$post]). */
+  private event(node: Node, scope: Scope, at: Node, more?: Node): void {
+    const value = this.eval(node, scope), sent = more ? this.eval(more, scope) : null, values = sent?.is === "array" ? sent.list ?? [] : sent ? [sent] : [];
     for (const one of value.is === "either" ? value.options : [value]) {
       if (one.is === "object" || one.is === "class") this.fire(one.klass, one, scope, at);
-      else if (one.is === "text" && (this.listeners.has(one.value) || this.heard.has(one.value))) this.fire(one.value, OTHER, scope, at);
-      else if (one.is === "other" && one.unknown) this.unsure("The event is chosen while running", scope, at);
+      else if (one.is === "text") {
+        const like = one.value.includes(HOLE) ? new RegExp(`^${one.value.split(HOLE).map((p) => p.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join(".*")}$`, "s") : null;
+        for (const name of like ? [...new Set([...this.listeners.keys(), ...this.heard.keys()])].filter((n) => like.test(n)) : [one.value]) this.fire(name, OTHER, scope, at, values);
+      } else if (one.is === "other" && one.unknown) this.unsure("The event is chosen while running", scope, at);
     }
   }
 
-  private fire(klass: string, event: Value, scope: Scope, node: Node): void {
+  /** Runs one listener, given as "Class@method" or as a function. */
+  private react(listener: string | Value, given: Value[], scope: Scope, node: Node): void {
+    if (typeof listener !== "string") { this.invoke(listener, given, scope, node); return; }
+    const [klass, method = "handle"] = listener.split("@"), found = this.project.method(klass, method) ?? this.project.method(klass, "__invoke");
+    if (!found) { if (this.project.classes.has(klass)) this.step({ kind: "unsure", text: `${short(klass)}::${method}() was not found in the project` }, scope.file, node.loc?.start.line ?? 0); return; }
+    const queued = found.owner.interfaces.some((i) => i.endsWith("ShouldQueue"));
+    const inner = this.inside(() => this.run(found, this.make(klass, []), queued ? given.map(separate) : given));
+    this.step({ kind: "call", text: `${short(klass)} reacts${queued ? ", later in the queue" : ""}`, steps: inner }, found.owner.file, found.node.loc.start.line);
+  }
+  /** What listens to a name with "*" in it. Of Laravel's own events only those that name them are meant: "*" hears every query. */
+  private loosely(name: string, values: Value[], scope: Scope, node: Node): void {
+    for (const { fits, run } of this.wild) if (fits.test(name)) this.react(run, [{ is: "text", value: name }, { is: "array", keys: null, items: new Map(), list: values }], scope, node);
+  }
+
+  private fire(klass: string, event: Value, scope: Scope, node: Node, values: Value[] = [event]): void {
     const steps = this.inside(() => {
-      for (const listener of this.listeners.get(klass) ?? []) {
-        const [klass, method = "handle"] = listener.split("@"), found = this.project.method(klass, method) ?? this.project.method(klass, "__invoke");
-        if (!found) { if (this.project.classes.has(klass)) this.step({ kind: "unsure", text: `${short(klass)}::${method}() was not found in the project` }, scope.file, node.loc?.start.line ?? 0); continue; }
-        const queued = found.owner.interfaces.some((i) => i.endsWith("ShouldQueue"));
-        const inner = this.inside(() => this.run(found, this.make(klass, []), [queued ? separate(event) : event]));
-        this.step({ kind: "call", text: `${short(klass)} reacts${queued ? ", later in the queue" : ""}`, steps: inner }, found.owner.file, found.node.loc.start.line);
-      }
-      for (const one of this.heard.get(klass) ?? []) this.invoke(one, [event], scope, node);
+      for (const listener of [...(this.listeners.get(klass) ?? []), ...(this.heard.get(klass) ?? [])]) this.react(listener, values, scope, node);
+      this.loosely(klass, values, scope, node);
+      for (const { file, line } of this.loose) this.unsure(`${file.split("/").at(-1)}:${line} listens to events that are chosen while running, and may react`, scope, node);
       if (event.is === "object" && this.project.ancestry(klass).some((k) => k.interfaces.some((i) => /ShouldBroadcast(Now)?$/.test(i)))) for (const part of ["broadcastWhen", "broadcastOn", "broadcastWith"]) {
         const found = this.project.method(klass, part);
         if (found) this.follow(found, event, [], scope, node);
       }
     });
-    this.at({ kind: "event", text: short(klass), steps }, scope, node);
+    if (steps.length || this.project.classes.has(klass)) this.at({ kind: "event", text: short(klass), steps }, scope, node);
   }
 
   private observe(value: Value, action: "create" | "update" | "delete" | "force" | "restore", scope: Scope, node: Node): void {
@@ -3127,6 +3166,17 @@ export class Tracer {
       if (!relation || !target) continue;
       if (relation.kind === "belongsTo") this.use(value.model.table, "read", relation.keys);
       this.data("update", target.table, `Set the time of the last change, since this belongs to it`, relation.kind === "belongsTo" ? [target.key] : relation.keys, ["updated_at"], scope, node);
+    }
+    for (const event of EVENTS[action]) { // Event::listen("eloquent.saved: *", ...)
+      const name = `eloquent.${event}: ${value.model.klass.name}`, id = `listens to ${name}`, own = [...(this.listeners.get(name) ?? []), ...(this.heard.get(name) ?? [])], wild = this.wild.filter((w) => w.pattern.startsWith("eloquent.") && w.fits.test(name));
+      if ((!own.length && !wild.length) || this.stack.includes(id)) continue;
+      this.stack.push(id);
+      const steps = this.inside(() => {
+        for (const one of own) this.react(one, [value], scope, node);
+        for (const { run } of wild) this.react(run, [{ is: "text", value: name }, { is: "array", keys: null, items: new Map(), list: [value] }], scope, node);
+      });
+      this.at({ kind: "event", text: `${event} of ${value.model.klass.short}`, steps }, scope, node);
+      this.stack.pop();
     }
     for (const event of EVENTS[action]) {
       const klass = value.model.events.get(event), id = `${value.model.klass.name} dispatches ${event}`;

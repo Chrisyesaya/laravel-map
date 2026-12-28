@@ -224,3 +224,26 @@ test("code that is written to keep the reader busy", () => {
   one(`${"#[A]".repeat(400)} function f() {} `); // each attribute more used to double the time
   assert.ok(performance.now() - begin < 10_000);
 });
+
+const listening = (boot: string, body: string, more: Record<string, string> = {}, members = "") => show(api(body, {
+  "app/Providers/EventServiceProvider.php": `use Illuminate\\Support\\Facades\\Event; class EventServiceProvider extends \\Illuminate\\Support\\ServiceProvider { public function boot() { ${boot} } }`,
+  "app/Listeners/Note.php": "class Note { public function handle($e) { Log::count(); } public function other($e) { Comment::count(); } }", "app/Events/Saved.php": "class Saved {}", ...more }, members));
+const N = "\\App\\Listeners\\Note::class", S = "\\App\\Events\\Saved";
+const EVENTS: [title: string, boot: string, body: string, expected: string, members?: string][] = [
+  ["every name", "Event::listen('*', function ($name, array $data) { Tag::count(); });", "event('post.saved'); return 1;", "tags"],
+  ["names that begin alike", `Event::listen('post.*', ${N});`, "event('post.saved'); return 1;", "logs"],
+  ["other names", `Event::listen('user.*', ${N});`, "event('post.saved'); return 1;", ""],
+  ["a list of names", "Event::listen(['a', 'post.saved'], fn () => Tag::count());", "event('post.saved'); return 1;", "tags"],
+  ["names in a loop", `foreach (['a', 'post.saved'] as $e) { Event::listen($e, ${N}); }`, "event('post.saved'); return 1;", "logs"],
+  ["app('events')", `$this->app['events']->listen('post.saved', ${N});`, "app('events')->dispatch('post.saved'); return 1;", "logs"],
+  ["a dispatcher that is given", `Event::listen(${S}::class, ${N});`, `$this->events->dispatch(new ${S}); return 1;`, "logs", "public function __construct(private \\Illuminate\\Contracts\\Events\\Dispatcher $events) {}"],
+  ["a function that is queued", `Event::listen(${S}::class, queueable(function ($e) { Tag::count(); }));`, `event(new ${S}); return 1;`, "tags"],
+  ["what goes with a name", "Event::listen('post.saved', function ($post) { return $post->title; });", "event('post.saved', [Post::find(1)]); return 1;", "posts r:id,title"],
+  ["what goes with a name, for a pattern", "Event::listen('post.*', function ($name, $data) { return $data[0]->title; });", "event('post.saved', [Post::find(1)]); return 1;", "posts r:id,title"],
+  ["a name that is partly known", `Event::listen('post.saved', ${N});`, "event('post.' . $request->x); return 1;", "logs"],
+  ["an event of Eloquent", "Event::listen('eloquent.created: *', function ($name, $data) { Tag::count(); });", "Post::create(['title' => 1]); return 1;", "posts w:title | tags"],
+  ["a listener for a name that is not known", `Event::listen(config('x'), ${N});`, "event('post.saved'); return 1;", "?"],
+];
+for (const [title, boot, body, expected, members] of EVENTS) test(`listeners: ${title}`, () => assert.equal(listening(boot, body, {}, members), expected));
+test("listeners: names in $listen, and a method of a listener", () => assert.equal(listening("", "event('post.saved'); return 1;", {
+  "app/Providers/EventServiceProvider.php": "class EventServiceProvider extends \\Illuminate\\Support\\ServiceProvider { protected $listen = ['post.saved' => ['App\\Listeners\\Note@other']]; }" }), "comments"));
