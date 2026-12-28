@@ -1,6 +1,6 @@
 // Tables from the migrations, models with their relations, and routes.
-import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { join as path, posix } from "node:path";
+import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
+import { join as path, posix, relative } from "node:path";
 import { args, chain, isString, plural, singular, snake, strings, studly, text, walk } from "./project.ts";
 import { readDdl } from "./sql.ts";
 import type { File, Klass, Node, Project } from "./project.ts";
@@ -106,15 +106,17 @@ export function readSchema(project: Project): { tables: Tables; problems: Proble
       const method = (name: string) => klass.body.find((n: Node) => n.kind === "method" && text(n.name) === name);
       const own = klass.body.filter((n: Node) => n.kind === "propertystatement").flatMap((n: Node) => n.properties).find((p: Node) => text(p.name) === "connection")?.value;
       const usual = isString(own) ? own.value : "", open = new Set<Node>();
+      const self = klass.name ? [...project.classes.values()].find((k) => k.node === klass)?.name ?? null : project.unnamed(file, klass);
       const visit = (node: Node, vars: Map<string, Node>): void => {
         if (!node || typeof node !== "object") return;
         if (Array.isArray(node)) { for (const child of node) visit(child, vars); return; }
-        const say = (n: Node) => project.literal(file, n, vars);
+        const say = (n: Node) => project.literal(file, n, vars, self);
         if (node.kind === "assign" && node.left.kind === "variable") vars.set(node.left.name, node.right);
         if (node.kind === "foreach") { // also over $this->tables, or over what $this->tables() returns
           const { source } = node, asked = source.kind === "call", place = asked ? source.what : source, name = place.kind === "propertylookup" && place.what.name === "this" ? text(place.offset) : "";
           const list = !name ? null : asked ? [...walk(method(name)?.body ?? [])].find((n) => n.kind === "return")?.expr : klass.body.filter((n: Node) => n.kind === "propertystatement").flatMap((n: Node) => n.properties).find((p: Node) => text(p.name) === name)?.value;
-          for (const inner of rounds(list ? { ...node, source: list } : node, vars)) visit(node.body, inner);
+          const fixed = self && source.kind === "staticlookup" && /^(self|static)(reference)?$/.test(text(source.what) || source.what.kind) ? project.constant(self, text(source.offset))?.value : null; // self::TABLES
+          for (const inner of rounds(list || fixed ? { ...node, source: list ?? fixed } : node, vars)) visit(node.body, inner);
           return;
         }
         if (node.kind === "call") {
@@ -122,9 +124,12 @@ export function readSchema(project: Project): { tables: Tables; problems: Proble
           const connection = calls[0]?.name === "connection" ? say(calls[0].args[0]) ?? usual : usual, call = calls[0]?.name === "connection" ? calls[1] : calls[0];
           if (root?.name === "this" && calls.length === 1) { // a method of the migration itself
             const helper = method(calls[0].name);
-            if (helper?.body && !open.has(helper)) { open.add(helper); visit(helper.body, new Map(helper.arguments.map((p: Node, i: number) => [text(p.name), calls[0].args[i] ?? p.value]))); open.delete(helper); return; }
+            if (helper?.body && !open.has(helper)) { open.add(helper); visit(helper.body, new Map(helper.arguments.map((p: Node, i: number) => [text(p.name), calls[0].args[i]?.kind === "variable" ? vars.get(calls[0].args[i].name) ?? calls[0].args[i] : calls[0].args[i] ?? p.value]))); open.delete(helper); return; }
           }
-          if (facade === "DB" && call && ["statement", "unprepared"].includes(call.name)) { const sql = say(call.args[0]); if (sql) plain(sql, connection, file.path, line); return; }
+          if (facade === "DB" && call && ["statement", "unprepared"].includes(call.name)) { const sql = say(call.args[0]) ?? stored(project, call.args[0], say);
+            if (sql) plain(sql, connection, file.path, line);
+            return;
+          }
           if (facade === "Schema" && call && ["create", "table", "drop", "dropIfExists", "rename", "dropColumns"].includes(call.name)) {
             const { name: verb, args: given } = call, written = say(given[0]);
             if (written === null) { problems.push({ text: `Schema::${verb} uses a table name that is not written out`, file: file.path, line }); return; }
@@ -138,7 +143,7 @@ export function readSchema(project: Project): { tables: Tables; problems: Proble
             }
             if (verb === "dropColumns") for (const n of given.slice(1).flatMap(strings)) table?.columns.delete(n);
             if ((verb === "create" || verb === "table") && (build?.kind === "closure" || build?.kind === "arrowfunc")) {
-              if (table) blueprint(project, table, build, vars, problems, file);
+              if (table) blueprint(project, table, build, vars, problems, file, self);
               else problems.push({ text: `Schema::table changes ${name}, which no migration creates`, file: file.path, line });
             }
             return;
@@ -150,6 +155,14 @@ export function readSchema(project: Project): { tables: Tables; problems: Proble
     }
   }
   return { tables, problems };
+}
+
+/** The SQL in a file that a migration reads, as in DB::unprepared(file_get_contents(__DIR__ . "/schema.sql")). */
+function stored(project: Project, node: Node, say: (n: Node) => string | null): string | null {
+  if (node?.kind !== "call" || !["file_get_contents", "get"].includes(text(node.what.offset ?? node.what))) return null;
+  const place = say(args(node)[0]), full = place && path(project.root, place.startsWith(project.root) ? place.slice(project.root.length) : place);
+  if (!full || !/\.(sql|dump)$/.test(full) || !existsSync(full) || relative(realpathSync(project.root), realpathSync(full)).startsWith("..")) return null; // nor through a link
+  return readFileSync(full, "utf8");
 }
 
 /** The variables in each round of a loop over a list that is written out. */
@@ -166,8 +179,9 @@ function rounds(node: Node, vars: Map<string, Node>): Map<string, Node>[] {
 
 const renamed = (columns: Map<string, Column>, from: string, to: string): Map<string, Column> => new Map([...columns].map(([key, column]) => (key === from ? [to, { ...column, name: to }] : [key, column])));
 
-function blueprint(project: Project, table: Table, closure: Node, vars: Map<string, Node>, problems: Problem[], file: File): void {
+function blueprint(project: Project, table: Table, closure: Node, vars: Map<string, Node>, problems: Problem[], file: File, self: string | null): void {
   const variable = text(closure.arguments[0]?.name);
+  const names = (list: Node[], inner: Map<string, Node>) => list.flatMap((n) => (n?.kind === "array" ? n.items.map((i: Node) => i?.value) : [n])).map((n) => project.literal(file, n, inner, self)).filter((n) => n !== null);
   const add = (name: string, type: string, nullable = false) => table.columns.set(name, { name, type, nullable, references: null });
   const seen = new Set<Node>();
   const visit = function* (node: Node, inner: Map<string, Node>): Generator<[Node, Map<string, Node>]> {
@@ -186,24 +200,24 @@ function blueprint(project: Project, table: Table, closure: Node, vars: Map<stri
     const has = (method: string) => rest.find((c) => c.name === method);
     const rule = has("onDelete")?.args[0], says = isString(rule) ? rule.value.toLowerCase() : "";
     const onDelete = has("cascadeOnDelete") || says === "cascade" ? "cascade" : has("nullOnDelete") || says === "set null" ? "null" : null;
-    const first = verb === "foreignIdFor" ? null : project.literal(file, given[0], inner);
-    const model = verb === "foreignIdFor" || verb === "dropForeignIdFor" ? project.literal(file, given[0], inner) : null;
+    const first = verb === "foreignIdFor" ? null : project.literal(file, given[0], inner, self);
+    const model = verb === "foreignIdFor" || verb === "dropForeignIdFor" ? project.literal(file, given[0], inner, self) : null;
     if (verb === "timestamps" || verb === "nullableTimestamps" || verb === "timestampsTz") { add("created_at", "timestamp", true); add("updated_at", "timestamp", true); }
     else if (verb === "softDeletes" || verb === "softDeletesTz") add(first ?? "deleted_at", "timestamp", true);
     else if (verb === "rememberToken") add("remember_token", "string", true);
     else if (/morphs$/i.test(verb) && !verb.startsWith("drop") && first) { add(`${first}_type`, "string", /nullable/.test(verb)); add(`${first}_id`, "bigint", /nullable/.test(verb)); }
-    else if (verb === "renameColumn" && first && isString(given[1])) table.columns = renamed(table.columns, first, given[1].value);
+    else if (verb === "renameColumn" && first && names([given[1]], inner).length) table.columns = renamed(table.columns, first, names([given[1]], inner)[0]);
     else if (verb === "dropMorphs" && first) { table.columns.delete(`${first}_type`); table.columns.delete(`${first}_id`); }
     else if (verb === "dropConstrainedForeignId" && first) table.columns.delete(first);
     else if (verb === "dropRememberToken") table.columns.delete("remember_token");
-    else if (verb === "dropColumn") for (const name of given.flatMap(strings)) table.columns.delete(name);
+    else if (verb === "dropColumn") for (const name of names(given, inner)) table.columns.delete(name);
     else if (verb === "dropTimestamps") { table.columns.delete("created_at"); table.columns.delete("updated_at"); }
     else if (verb === "dropSoftDeletes") table.columns.delete("deleted_at");
     else if (verb === "foreign" && first) {
       const target = has("on")?.args[0], key = has("references")?.args[0], column = table.columns.get(first);
       if (column && isString(target)) column.references = { table: target.value, column: isString(key) ? key.value : "id", onDelete };
     } else if (!OTHER.has(verb) && !verb.startsWith("drop")) {
-      const name = verb === "addColumn" ? project.literal(file, given[1], inner) : model ? (isString(given[1]) ? given[1].value : `${snake(model.split("\\").at(-1)!)}_id`)
+      const name = verb === "addColumn" ? project.literal(file, given[1], inner, self) : model ? (isString(given[1]) ? given[1].value : `${snake(model.split("\\").at(-1)!)}_id`)
         : first ?? { id: "id", uuid: "uuid", ulid: "ulid", ipAddress: "ip_address", macAddress: "mac_address" }[verb] ?? null;
       if (!name) { problems.push({ text: `A column of ${table.name} has a name that is not written out`, file: file.path, line: node.loc.start.line }); continue; }
       if (has("change") && table.columns.has(name)) { table.columns.get(name)!.nullable ||= Boolean(has("nullable")); continue; }
@@ -370,7 +384,11 @@ export function readRoutes(project: Project): { routes: Route[]; problems: Probl
     if (node?.kind === "assign" && node.left.kind === "variable") { outer.vars.set(node.left.name, node.right); expression(file, node.right, outer); return; }
     if (node?.kind === "include") { const place = say(node.target); if (place) load(place, outer, file, node.loc.start.line); return; }
     const { root, calls } = chain(node);
-    if (!calls.length || text(root).split("\\").at(-1) !== "Route") return;
+    if (!calls.length) return;
+    if (text(root).split("\\").at(-1) !== "Route" && !isRouter(root, outer.vars)) {
+      if (calls.some((c) => c.name === "group" || (VERBS.has(c.name) && c.args.length > 1 && say(c.args[0]) !== null))) problems.push({ text: "Routes are made with something that is not known to be the router, so they are not listed", file: file.path, line: node.loc.start.line });
+      return;
+    }
     const group: Group = { ...outer, middleware: [...outer.middleware], without: [...outer.without], vars: new Map(outer.vars) };
     const at = calls.findIndex((c) => VERBS.has(c.name) || /^(api)?([Rr]esource|[Ss]ingleton)s?$/.test(c.name) || ["group", "view", "redirect", "permanentRedirect", "fallback"].includes(c.name));
     const action = calls[at], line = node.loc.start.line;
@@ -394,6 +412,8 @@ export function readRoutes(project: Project): { routes: Route[]; problems: Probl
     if (action.name === "group") {
       const options = action.args.length > 1 ? action.args[0] : null, body = action.args.at(-1);
       attributes(["prefix", "middleware", "as", "namespace", "controller"].filter((n) => option(options, n)).map((name) => ({ name, args: [option(options, name)], node })));
+      const [given] = body?.arguments ?? [];
+      if (given && /(^|\\)(Router|Registrar)$/.test(text(given.type))) group.vars.set(text(given.name), { kind: "router" });
       if (body?.kind === "closure") statements(file, body.body.children, group);
       else if (body?.kind === "arrowfunc") expression(file, body.body, group);
       else for (const one of held(body)?.kind === "array" ? held(body).items.map((i: Node) => i.value) : [body]) {
@@ -473,6 +493,15 @@ export function readRoutes(project: Project): { routes: Route[]; problems: Probl
     load(file.path, start(api ? "api" : "web", api && !says ? "api" : ""), file, 1); // a file that writes "api" itself is loaded without it
   }
   return { routes, problems };
+}
+
+/** $router, whatever way it was asked for: app("router"), a parameter, or a name with that type. */
+function isRouter(node: Node, vars: Map<string, Node>): boolean {
+  if (node?.kind === "variable") { const held = vars.get(node.name); return node.name === "router" || (held !== undefined && held !== node && (held.kind === "router" || isRouter(held, vars))); }
+  if (node?.kind === "propertylookup") return text(node.offset) === "router";
+  if (node?.kind !== "call") return false;
+  const given = args(node)[0];
+  return ["app", "resolve", "make", "get"].includes(text(node.what.offset ?? node.what)) && (isString(given) ? given.value === "router" : given?.kind === "staticlookup" && /(^|\\)(Router|Registrar)$/.test(text(given.what)));
 }
 
 const join = (a: string, b: string): string => [a, b].map((p) => p.replace(/^\/+|\/+$/g, "")).filter(Boolean).join("/");
