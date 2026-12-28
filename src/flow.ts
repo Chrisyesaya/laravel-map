@@ -170,7 +170,7 @@ const KINDS = 8;
  * counts as doing the same again, whatever it is given, so that every method is still followed once. */
 /** What a call has done, to do it again without following it. */
 type Known = { /** Only the same for an API with these models in its address. */ address?: string; steps: Step[]; usage: Map<string, Usage>; result: Value; waiting: Map<Node, { file: File; line: number }>; ran: Set<Node>; /** It returned $this. */ itself?: boolean; /** What it wrote into its own object. */ after?: Map<string, Value>; /** The static properties it set. */ wrote?: Map<string, Value> };
-const LOGIN = /^(attempt|attemptWhen|validate|once|loginUsingId|onceUsingId|sendResetLink|reset)$/;
+const LOGIN = /^(logout|logoutCurrentDevice|logoutOtherDevices|attempt|attemptWhen|validate|once|loginUsingId|onceUsingId|sendResetLink|reset)$/;
 const CALLS = 5000;
 const CUT = `This API makes more than ${CALLS} calls. After those, a method that was already followed counts as doing the same again, also when it is given something else`;
 
@@ -1568,7 +1568,7 @@ export class Tracer {
   private property(owner: Value, name: string, scope: Scope, node: Node): Value {
     if (owner.is === "either") return either(owner.options.map((o) => this.property(o, name, scope, node)));
     if ((owner.is === "models" || owner.is === "array" || (owner.is === "row" && owner.many)) && HIGHER.has(name)) return this.element(owner);
-    if (owner.is === "request") return /^(headers|attributes|query|request|cookies|files|server|session|json)$/.test(name) ? OTHER : this.fromAddress(name) ?? UNKNOWN;
+    if (owner.is === "request") return name === "validator" && owner.klass ? owner : /^(headers|attributes|query|request|cookies|files|server|session|json)$/.test(name) ? OTHER : this.fromAddress(name) ?? UNKNOWN;
     if (owner.is === "other" && owner.unknown) return UNKNOWN;
     if (owner.is === "resource" && (name === "collection" || name === "resource")) return owner.inner;
     if (owner.is === "resource") { // $this->post, where the constructor of the resource got it as Post $post
@@ -1980,9 +1980,14 @@ export class Tracer {
       return this.query(this.begin(model), name, node, scope);
     }
     if (this.project.classes.has(klass)) {
-      if (/^dispatch/.test(name) && !this.project.is(klass, "Facade") && !this.project.method(klass, name)) {
-        const made = this.make(klass, given.map((a) => this.eval(a, scope)));
-        if (/\\Events\\/.test(klass)) this.fire(klass, made, scope, node); else this.job(made, scope, node);
+      if (name === "withChain" && !this.project.method(klass, name)) { // Work::withChain([new Other])->dispatch($post)
+        this.job(this.eval(given[0], scope), scope, node);
+        return { is: "class", klass };
+      }
+      if ((/^dispatch/.test(name) || name === "broadcast") && !this.project.is(klass, "Facade") && !this.project.method(klass, name)) {
+        if (/(If|Unless)$/.test(name)) this.eval(given[0], scope);
+        const made = this.make(klass, given.slice(/(If|Unless)$/.test(name) ? 1 : 0).map((a) => this.eval(a, scope)));
+        if (this.project.method(klass, "handle") || this.project.method(klass, "__invoke")) this.job(made, scope, node); else this.fire(klass, made, scope, node);
         return OTHER;
       }
       if ((this.project.is(klass, "JsonResource") || this.project.is(klass, "ResourceCollection")) && (name === "collection" || name === "make")) {
@@ -2039,6 +2044,7 @@ export class Tracer {
     }
     if (last === "Storage" && /^(disk|drive|cloud|build|fake)$/.test(name)) { given.forEach((a) => this.eval(a, scope)); return { is: "object", klass: "Illuminate\\Filesystem\\FilesystemAdapter", props: new Map() }; }
     if (last === "Mail" && /^(to|cc|bcc|mailer|locale)$/.test(name)) { given.forEach((a) => this.eval(a, scope)); return { is: "class", klass }; }
+    if (last === "Notification" && /^routes?$/.test(name)) { given.forEach((x) => this.eval(x, scope)); return { is: "class", klass: "Illuminate\\Support\\Facades\\Mail" }; } // for somebody without a row
     if (last === "Mail" || last === "Notification") return this.mail(node, scope, given);
     if (last === "Event" && /^(dispatch|until)$/.test(name)) { this.event(given[0], scope, node, given[1]); return OTHER; }
     if ((last === "Bus" || last === "Queue") && ["dispatch", "push", "dispatchSync"].includes(name)) { this.job(this.eval(given[0], scope), scope, node); return OTHER; }
@@ -2050,7 +2056,12 @@ export class Tracer {
       if (steps.length) this.at({ kind: "if", text: `${source(given[0])} is not in the cache`, steps }, scope, node);
       return value;
     }
-    if (last === "Artisan" && /^(call|queue|callSilent)$/.test(name)) { this.unsure(`The command ${source(given[0])} is run, and its code is not followed`, scope, node); return OTHER; }
+    if (last === "Artisan" && /^(call|queue|callSilent)$/.test(name)) {
+      const wanted = this.eval(given[0], scope), [asked] = texts(wanted), command = this.command(wanted.is === "class" ? wanted.klass : asked?.split(" ")[0] ?? ""), handle = command && (this.project.method(command, "handle") ?? this.project.method(command, "__invoke"));
+      given.slice(1).forEach((a) => this.eval(a, scope));
+      if (handle) { this.follow(handle, this.make(command, []), [], scope, node); return OTHER; }
+      this.unsure(`The command ${source(given[0])} is run, and its code is not followed`, scope, node); return OTHER;
+    }
     let result: Value = OTHER;
     for (const a of given) if (this.callable(a, scope)) result = this.closure(a, scope, []); else {
       const held = this.eval(a, scope);
@@ -2230,11 +2241,32 @@ export class Tracer {
     return { is: "class", klass: guard ? `${guard}@\\Auth` : "Auth" };
   }
 
+  /** The class of a command of the project, by its name or its class. */
+  private command(name: string): string | null {
+    if (this.project.classes.has(name)) return name;
+    if (!this.commands) {
+      this.commands = new Map();
+      for (const klass of this.project.classes.values()) {
+        if (klass.node.kind !== "class" || !this.project.is(klass.name, "Command")) continue;
+        const written = ["signature", "name"].map((p) => this.project.property(klass.name, p)).find(isString), as = (klass.node.attrGroups ?? []).flatMap((g: Node) => g.attrs).find((a: Node) => /AsCommand$|Signature$/.test(a.name));
+        const said = written?.value ?? strings({ kind: "array", items: (as?.args ?? []).map((value: Node) => ({ value: value?.kind === "namedargument" ? value.value : value })) } as Node)[0];
+        if (said) this.commands.set(said.trim().split(/\s/)[0], klass.name);
+      }
+    }
+    return this.commands.get(name) ?? null;
+  }
+  private commands: Map<string, string> | null = null;
+
   /** What Laravel does itself when somebody logs in or asks for a new password. */
   private login(name: string, given: Node[], scope: Scope, node: Node, guard?: string): Value {
     const values = given.map((a) => (this.callable(a, scope) ? OTHER : this.eval(a, scope))), user = this.user(guard), [first] = values;
     if (user.is !== "model") { this.unsure(`${name}() looks for a user, and there is no model User`, scope, node); return OTHER; }
     const { model } = user, columns = this.tables.get(model.table)?.columns, keys = first?.is === "array" && first.keys?.length ? first.keys.filter((k) => k !== "password" && k !== "password_confirmation" && k !== "token") : ["email"];
+    if (name.startsWith("logout")) {
+      const column = name === "logoutOtherDevices" ? "password" : "remember_token"; // a new token, so that the cookie of this user no longer works
+      if (name !== "logoutCurrentDevice" && columns?.has(column)) this.data("update", model.table, name === "logout" ? "Forget the user who is remembered" : "Save the password again, which ends the other sessions", [model.key, column], [column], scope, node);
+      return OTHER;
+    }
     if (/UsingId$/.test(name)) { this.data("read", model.table, "Find the user, and log in", [model.key], [], scope, node); return user; }
     const known = keys.filter((k) => !columns || columns.has(k));
     this.data("read", model.table, "Find the user", [...known, ...(name === "sendResetLink" || name === "reset" ? [] : ["password"])], [], scope, node);
@@ -2516,6 +2548,10 @@ export class Tracer {
       return Object.assign(query, { relation, pivotOf: model, of: owner });
     }
     const own = this.project.method(model.klass.name, name);
+    if (!own) { // use Authorizable { can as canned; } with a trait of Laravel
+      const renamed = this.project.ancestry(model.klass.name).flatMap((k) => k.node.body).filter((n: Node) => n.kind === "traituse").flatMap((n: Node) => n.adaptations ?? []).find((a: Node) => a.kind === "traitalias" && a.as && text(a.as) === name && text(a.method) !== name);
+      if (renamed) return this.onModel(owner, text(renamed.method), node, scope, true);
+    }
     if (own && !above && !this.scoped(model, name)) return this.inline(own, owner, node.arguments, scope, node);
     // Everything else that a query knows, a model hands on to a new query.
     const asks = !["update", "updateQuietly", "delete", "forceDelete", "increment", "decrement", "save", "saveQuietly", "saveOrFail", "push", "restore", "touch", "updateOrFail", "deleteOrFail", "append", "each", "value"].includes(name)

@@ -37,7 +37,7 @@ const cases: [name: string, body: string, expected: string, files?: Record<strin
   ["reflection that makes an object", "$r = new \\ReflectionClass(new Box); return $r->newInstance();", "?", { [`${C}Box.php`]: "class Box { public function go() { return Post::count(); } }" }],
   ["a column that is in no migration", "return Post::find(1)->nothing;", "posts r:id"],
   ["a name that a trait of a package may add", "return Post::find(1)->roles;", "posts r:id | ?", { "app/Models/Post.php": `${E}class Post extends Model { use \\Vendor\\HasRoles; }` }],
-  ["the notifications of a user", "return User::find(1)->notifications;", "users r:id | ?", { "app/Models/User.php": `${E}class User extends Model { use \\Illuminate\\Notifications\\Notifiable; }` }],
+  ["the notifications of a user", "return User::find(1)->notifications;", "notifications r:created_at,notifiable_id,notifiable_type | users r:id", { "app/Models/User.php": `${E}class User extends Model { use \\Illuminate\\Notifications\\Notifiable; }` }],
   ["a column of the table between two others", "return Post::find(1)->tags()->pluck('tag_id');", "post_tag r:post_id,tag_id | posts r:id | tags r:id"],
   ["instanceof with a class that is worked out", "$k = Post::class; return $request->x instanceof ($this->kind($k)) ? Comment::count() : 0;", "comments", {}, "private function kind($k) { return $k; }"],
   ["clone of an expression", "$q = clone ($request->q ?? Post::where('title', 1)); return $q->count();", "posts r:title | ?"],
