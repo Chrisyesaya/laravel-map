@@ -1030,7 +1030,14 @@ export class Tracer {
   private statement(node: Node, scope: Scope): void {
     if (!node) return;
     switch (node.kind) {
-      case "block": for (const child of node.children) this.statement(child, scope); return;
+      case "block":
+        for (const child of node.children) {
+          this.over = false;
+          this.statement(child, scope);
+          if (child.kind === "if" && this.over) break;
+        }
+        this.over = false;
+        return;
       case "expressionstatement": this.eval(node.expression, scope); return;
       case "echo": node.expressions.forEach((e: Node) => this.asText(this.eval(e, scope), scope, node)); return;
       case "return": {
@@ -1150,25 +1157,62 @@ export class Tracer {
     if (!wanted || wanted.node.kind !== "class") return null;
     const value = this.eval(test.left, scope), all = (value.is === "either" ? value.options : [value]).map((v) => (v.is === "model" ? v.model.klass : v.is === "object" ? this.project.classes.get(v.klass) : null));
     if (!all.every((own) => own?.node.kind === "class")) return null;
+    if (wanted.file.described || all.some((own) => own!.file.described)) return null; // the project can set another class for it
     const { name } = test.left, set = test.left.kind === "variable" && (name === "this" || scope.sure.get(name) === value);
     if (set && all.every((own) => this.project.ancestry(own!.name).includes(wanted))) return true;
     return all.some((own) => this.project.ancestry(own!.name).includes(wanted) || this.project.ancestry(wanted.name).includes(own!)) ? null : false;
   }
 
+  /** Whether the last condition was sure to leave: the code below it never runs. */
+  private over = false;
+
+  /** What a condition such as $x instanceof Post says about its variables, where it holds or where it does not. */
+  private narrow(test: Node, holds: boolean, scope: Scope): void {
+    if (test?.kind === "unary" && test.type === "!") this.narrow(test.what, !holds, scope);
+    else if (test?.kind === "bin" && test.type === (holds ? "&&" : "||")) for (const side of [test.left, test.right]) this.narrow(side, holds, scope);
+    if (test?.kind !== "bin" || test.type !== "instanceof" || test.left.kind !== "variable" || test.left.name === "this" || test.right?.kind !== "name") return;
+    const value = scope.vars.get(test.left.name), name = this.project.resolve(scope.file, test.right), wanted = this.project.classes.get(name);
+    const known = (v: Value) => v.is === "model" ? v.model.klass : v.is === "object" ? this.project.classes.get(v.klass) : null;
+    const options = !value ? [] : value.is === "either" ? value.options : [value];
+    if (!holds) {
+      const left = options.filter((v) => { const own = known(v); return !(own && wanted && this.project.ancestry(own.name).includes(wanted)); });
+      if (left.length && left.length < options.length) scope.vars.set(test.left.name, either(left));
+      return;
+    }
+    if (!wanted || wanted.node.kind !== "class") return;
+    const kept = options.filter((v) => { const own = known(v); return own && this.project.ancestry(own.name).includes(wanted); });
+    if (kept.length) { if (kept.length < options.length) scope.vars.set(test.left.name, either(kept)); return; }
+    const typed = this.typed(scope.file, test.right);
+    if (typed && typed.is !== "other") scope.vars.set(test.left.name, typed);
+  }
+
+  /** The value of an expression that is only reached where a condition holds, or where it does not. */
+  private where(test: Node, holds: boolean, node: Node, scope: Scope): Value {
+    const before = new Map(scope.vars);
+    this.narrow(test, holds, scope);
+    const narrowed = [...scope.vars].filter(([name, value]) => before.get(name) !== value), value = this.eval(node, scope);
+    for (const [name, held] of narrowed) if (scope.vars.get(name) === held) before.has(name) ? scope.vars.set(name, before.get(name)!) : scope.vars.delete(name);
+    return value;
+  }
+
   private branch(node: Node, scope: Scope): void {
     const verdict = this.verdict(node.test, scope);
-    if (verdict !== null) { this.statement(verdict ? node.body : node.alternate, scope); return; }
+    if (verdict !== null) { this.statement(verdict ? node.body : node.alternate, scope); this.over = ends(verdict ? node.body : node.alternate); return; }
     this.eval(node.test, scope);
     scope.depth++;
     const before = scope.vars, ways: Map<string, Value>[] = [];
     scope.vars = new Map(before);
+    this.narrow(node.test, true, scope);
     const yes = this.inside(() => this.statement(node.body, scope));
     if (!ends(node.body)) ways.push(scope.vars);
     scope.vars = new Map(before);
+    this.narrow(node.test, false, scope);
     const no = node.alternate ? this.inside(() => this.statement(node.alternate, scope)) : [];
     if (!ends(node.alternate)) ways.push(scope.vars);
     scope.vars = joined(ways, before);
+    if (skips(node.body)) this.narrow(node.test, false, scope);
     scope.depth--;
+    this.over = false;
     if (yes.length || no.length) this.at({ kind: "if", text: source(node.test), steps: yes }, scope, node);
     if (no.length) {
       if (node.alternate.kind === "if") this.steps.push(...no); // elseif reads as its own condition
@@ -1277,13 +1321,13 @@ export class Tracer {
       }
       case "closure": case "arrowfunc": return this.made(node, scope); // runs only when something calls it
       case "retif": {
-        const test = this.eval(node.test, scope), a = node.trueExpr ? this.eval(node.trueExpr, scope) : test, b = this.eval(node.falseExpr, scope);
+        const test = this.eval(node.test, scope), a = node.trueExpr ? this.where(node.test, true, node.trueExpr, scope) : test, b = this.where(node.test, false, node.falseExpr, scope);
         return either([a, b]);
       }
       case "bin": {
         if (node.type === "|>") return this.invoke(this.callable(node.right, scope) ?? this.eval(node.right, scope), [this.eval(node.left, scope)], scope, node);
         if (node.type === "??") for (let n = node.left; n; n = n.what) this.perhaps.add(n);
-        const a = this.eval(node.left, scope), b = this.eval(node.right, scope);
+        const a = this.eval(node.left, scope), b = node.type === "&&" || node.type === "||" ? this.where(node.left, node.type === "&&", node.right, scope) : this.eval(node.right, scope);
         if (node.type === "??" || node.type === "?:") return either([a, b]);
         if (node.type === ".") for (const one of [a, b]) this.asText(one, scope, node);
         if (node.type === ".") return texts(a, true).length || texts(b, true).length ? written([a, b]) : merged([a, b]);
@@ -1298,7 +1342,7 @@ export class Tracer {
         for (const { arm, says } of arms) {
           if (sure ? arm !== sure : fixed && says && says.every((s: string[] | null) => s && !s.some((x) => fixed.includes(x)))) continue;
           if (!fixed) for (const c of arm.conds ?? []) this.eval(c, scope);
-          const steps = this.inside(() => results.push(this.eval(arm.body, scope)));
+          const steps = this.inside(() => results.push(node.cond.kind === "boolean" && node.cond.value && arm.conds?.length === 1 ? this.where(arm.conds[0], true, arm.body, scope) : this.eval(arm.body, scope)));
           if (steps.length) this.at({ kind: "if", text: arm.conds ? `${source(node.cond)} is ${arm.conds.map(source).join(" or ")}` : "otherwise", steps }, scope, arm);
         }
         return either(results);
@@ -1841,6 +1885,14 @@ export class Tracer {
     return OTHER;
   }
 
+  /** Whether this asks a class that is not in the project for rows, such as Role::where(...) of a package. */
+  private guest(klass: string, name: string): boolean {
+    if (/^(Illuminate|Carbon|Symfony|Psr|PHPUnit|Stripe)\\/.test(klass) || !klass.includes("\\") || /\\Facades?\\/.test(klass)) return false;
+    // Names that only Eloquent has, or any name of a query on something that calls itself a model.
+    return /^(where[A-Z]\w*|where|query|newQuery|findOrFail|findMany|findOrNew|firstOrFail|firstOrCreate|firstOrNew|firstWhere|updateOrCreate|with|withCount|has|whereHas|latest|oldest)$/.test(name)
+      || ((/\\(Models?|Entities)\\/.test(klass) || [...this.project.classes].some(([k, c]) => !c.file.described && k.startsWith(`${klass.split("\\")[0]}\\`))) && (READS.has(name) || WRITES.has(name)));
+  }
+
   private staticOn(klass: string, node: Node, scope: Scope): Value {
     const { offset } = node.what, chosen = offset.kind === "variable" ? offset : offset.kind === "encapsedpart" ? offset.expression : offset.kind === "literal" ? offset.value : null; // Post::$name() and Post::{$name}()
     if (chosen) {
@@ -1939,6 +1991,11 @@ export class Tracer {
       const held = this.eval(a, scope);
       if (last !== "Arr" && !(last === "Cache" && /^(put|forever|add|set|putMany)$/.test(name))) this.handed(held, `${last}::${name}()`, scope, node);
       if (held.is === "array" && last !== "Route") for (const one of held.list ?? []) if (one.is === "function") this.invoke(one, [], scope, node); // Concurrency::run([fn () => ...])
+    }
+    if (this.guest(klass, name)) {
+      const own = klass.split("\\")[0], here = [...this.project.classes].some(([k, c]) => !c.file.described && k.startsWith(`${own}\\`));
+      this.unsure(here ? `${klass} was not found in the project, and ${name}() may use a table` : `${last} belongs to a package, and ${name}() may use a table of it`, scope, node);
+      return { is: "object", klass, props: new Map() };
     }
     if (last === "Schema" && !/^(has|get|connection)/.test(name)) this.unsure(`Schema::${name}() changes the database itself`, scope, node);
     if ((last === "Cache" || last === "Session") && /^(get|pull|many)$/.test(name)) return UNKNOWN;
@@ -3450,6 +3507,11 @@ function ends(node: Node): boolean {
   if (node.kind === "expressionstatement") return node.expression.kind === "throw" || node.expression.kind === "exit" || (node.expression.kind === "call" && text(node.expression.what) === "abort");
   if (node.kind === "if") return ends(node.body) && ends(node.alternate);
   return node.kind === "return" || node.kind === "throw";
+}
+
+/** Whether a part of a loop goes on with the next round, or ends the loop. */
+function skips(node: Node): boolean {
+  return node?.kind === "block" ? skips(node.children.at(-1)) : node?.kind === "continue" || node?.kind === "break";
 }
 
 /** What the variables hold after several ways through the code. */

@@ -84,6 +84,11 @@ Found in Krayin, Pterodactyl and OpnForm:
 - `$request->route('post')` and `$request->post` are the model in the address, also in middleware.
 - Tables that are written as SQL, as in `DB::table(DB::raw('(select ...) t'))`, `fromRaw()` and `join(DB::raw('posts p'), ...)`.
 - `Post::$scope()`, `getRelationValue()`, and the rules of `korridor/laravel-model-validation-rules`.
+- A model of a package, as in `Token::where(...)` of Passport or `Role::create(...)` of Spatie, was passed over in silence. The
+  tables of Sanctum and Passport are now shown, and any other model of a package says *Not certain*.
+- `$x instanceof Post` tells what `$x` is: inside the condition, below one that leaves, in `match (true)` and in `? :`. Code
+  below a condition that always leaves is no longer followed. A listener that only acts on users, for example, is no longer
+  followed into its work for assets.
 - `count()`, `exists()` and `pluck()` no longer list the relations of `with()`: Laravel does not load them there.
 
 Found with CodeQL:
