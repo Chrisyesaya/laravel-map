@@ -2,7 +2,8 @@
 // Code in vendor is not read. A project that builds on one of these is followed through the description instead.
 
 /** The name of a class or trait, with the place that is named for it and its description. A description with a file of
- * settings uses the names of that file for {such} words, or the names after the colon. */
+ * settings uses the names of that file for {such} words, or the names after the colon. What {is?written so?} counts when that
+ * file turns it on. */
 export const PACKAGES: Record<string, { place: string; code: string; settings?: string; /** Needed as soon as composer.json asks for this, because of its functions. */ composer?: string }> = {
   // https://github.com/andersao/l5-repository
   "Prettus\\Repository\\Eloquent\\BaseRepository": { place: "vendor/prettus/l5-repository", code: `<?php
@@ -281,12 +282,12 @@ namespace Spatie\\Permission\\Models;
 use Illuminate\\Support\\Facades\\Cache;
 
 trait Named {
-  public static function findByName($name, $guardName = null) { return static::where('name', $name)->where('guard_name', 'web')->first(); }
+  public static function findByName($name, $guardName = null) { return static::where('name', $name)->where('guard_name', 'web'){teams?->where('{team_foreign_key:team_id}', 1)?}->first(); }
   public static function findById($id, $guardName = null) { return static::whereKey($id)->where('guard_name', 'web')->first(); }
   public static function findOrCreate($name, $guardName = null) { return static::findByName($name) ?: static::query()->create(['name' => $name, 'guard_name' => 'web']); }
   public static function create(array $attributes = []) {
     static::findByName('x');
-    return static::query()->create($attributes + ['guard_name' => 'web']);
+    return static::query()->create($attributes + ['guard_name' => 'web'{teams?, '{team_foreign_key:team_id}' => 1?}]);
   }
 }
 class Role extends \\Illuminate\\Database\\Eloquent\\Model {
@@ -319,7 +320,7 @@ namespace Spatie\\Permission\\Traits;
 trait HasRoles {
   use HasPermissions;
   public static function bootHasRoles() { static::deleting(function ($model) { $model->roles()->detach(); }); }
-  public function roles() { return $this->morphToMany({role:\\Spatie\\Permission\\Models\\Role}::class, 'model', '{model_has_roles}', '{model_morph_key:model_id}', '{role_pivot_key:role_id}'); }
+  public function roles() { return $this->morphToMany({role:\\Spatie\\Permission\\Models\\Role}::class, 'model', '{model_has_roles}', '{model_morph_key:model_id}', '{role_pivot_key:role_id}'){teams?->wherePivot('{team_foreign_key:team_id}', 1)?}; }
   public function scopeRole($query, $roles, $guard = null, $without = false) {
     {role:\\Spatie\\Permission\\Models\\Role}::findByName($roles);
     return $query->whereHas('roles', fn ($q) => $q->whereIn('{roles}.id', [1]));
@@ -328,7 +329,7 @@ trait HasRoles {
   public function assignRole(...$roles) {
     {role:\\Spatie\\Permission\\Models\\Role}::findByName('x');
     $this->roles->map(fn ($role) => $role->id);
-    $this->roles()->attach([1]);
+    $this->roles()->attach([1]{teams?, ['{team_foreign_key:team_id}' => 1]?});
     return $this;
   }
   public function removeRole(...$role) { {role:\\Spatie\\Permission\\Models\\Role}::findByName('x'); $this->roles()->detach([1]); return $this; }
@@ -341,7 +342,7 @@ trait HasRoles {
 }
 trait HasPermissions {
   public static function bootHasPermissions() { static::deleting(function ($model) { $model->permissions()->detach(); }); }
-  public function permissions() { return $this->morphToMany({permission:\\Spatie\\Permission\\Models\\Permission}::class, 'model', '{model_has_permissions}', '{model_morph_key:model_id}', '{permission_pivot_key:permission_id}'); }
+  public function permissions() { return $this->morphToMany({permission:\\Spatie\\Permission\\Models\\Permission}::class, 'model', '{model_has_permissions}', '{model_morph_key:model_id}', '{permission_pivot_key:permission_id}'){teams?->wherePivot('{team_foreign_key:team_id}', 1)?}; }
   public function scopePermission($query, $permissions, $without = false) {
     {permission:\\Spatie\\Permission\\Models\\Permission}::known($permissions);
     return $query->where(fn ($q) => $q->whereHas('permissions', fn ($p) => $p->whereIn('{permissions}.id', [1]))->orWhereHas('roles', fn ($r) => $r->whereIn('{roles}.id', [1])));
@@ -364,7 +365,7 @@ trait HasPermissions {
   public function givePermissionTo(...$permissions) {
     {permission:\\Spatie\\Permission\\Models\\Permission}::known($permissions);
     $this->permissions->map(fn ($permission) => $permission->id);
-    $this->permissions()->attach([1]);
+    $this->permissions()->attach([1]{teams?, ['{team_foreign_key:team_id}' => 1]?});
     return $this;
   }
   public function revokePermissionTo($permission) { {permission:\\Spatie\\Permission\\Models\\Permission}::known($permission); $this->permissions()->detach([1]); return $this; }

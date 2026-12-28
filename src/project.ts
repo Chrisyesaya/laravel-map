@@ -110,7 +110,8 @@ export class Project {
     if (!known || this.described.has(name)) return;
     this.described.add(name);
     const settings = known.settings && existsSync(join(this.root, known.settings)) ? this.read(join(this.root, known.settings)) : "";
-    const code = known.code.replace(/\{(\w+)(?::([\w\\]+))?\}/g, (_, key: string, usual: string = key) => {
+    const on = (key: string) => new RegExp(`^\\s*['"]${key}['"]\\s*=>\\s*(?:true|env\\([^)]*,\\s*true\\))`, "m").test(settings);
+    const code = known.code.replace(/\{(\w+)\?(.*?)\?\}/g, (_, key: string, part: string) => (on(key) ? part : "")).replace(/\{(\w+)(?::([\w\\]+))?\}/g, (_, key: string, usual: string = key) => {
       const own = new RegExp(`^\\s*['"]${key}['"]\\s*=>\\s*(?:['"](\\w+)['"]|\\\\?([\\w\\\\]+)::class)`, "m").exec(settings);
       if (!own?.[2]) return own?.[1] ?? usual;
       return `\\${own[2].includes("\\") ? own[2] : new RegExp(`^use\\s+([\\w\\\\]*\\b${own[2]});`, "m").exec(settings)?.[1] ?? usual.slice(1)}`;

@@ -1676,12 +1676,12 @@ export class Tracer {
   }
 
   /** The columns that a relation asks for by itself, as in $this->hasMany(Comment::class)->where("live", 1). */
-  private conditions(model: Model, relation: Relation, target: Model): string[] {
+  private conditions(model: Model, relation: Relation, target: Model): Query | null {
     const name = [...model.relations].find(([, r]) => r === relation)?.[0], found = name ? this.project.method(model.klass.name, name) : null;
     const id = `relation ${model.klass.name}::${name}`;
-    if (!found || this.stack.includes(id)) return [];
+    if (!found || this.stack.includes(id)) return null;
     const last = [...walk(found.node.body)].filter((n) => n.kind === "return").at(-1)?.expr;
-    if (last?.kind !== "call" || last.what.kind !== "propertylookup" || last.what.what.kind !== "call") return []; // nothing after hasMany()
+    if (last?.kind !== "call" || last.what.kind !== "propertylookup" || last.what.what.kind !== "call") return null; // nothing after hasMany()
     this.stack.push(id);
     const query = fresh(target.table, target), outer = this.defining;
     query.pivotOf = model;
@@ -1691,7 +1691,7 @@ export class Tracer {
     this.defining = outer;
     this.stack.pop();
     this.settle(query);
-    return [...query.reads];
+    return query;
   }
   private defining: Query | null = null;
 
@@ -1703,7 +1703,7 @@ export class Tracer {
 
   /** Reading a relation uses the key on one side, and for many to many the table in between. */
   private relationRead(model: Model, relation: Relation, target: Model, message: string, scope: Scope, node: Node, more: string[] = []): void {
-    const reads = [...more, ...this.conditions(model, relation, target)];
+    const own = this.conditions(model, relation, target), reads = [...more, ...(own?.reads ?? [])];
     if (relation.kind === "belongsTo") {
       this.use(model.table, "read", relation.keys);
       this.data("read", target.table, message, [relation.other ?? target.key, ...reads], [], scope, node);
@@ -1712,12 +1712,14 @@ export class Tracer {
       this.data("read", target.table, message, [...relation.keys, ...reads], [], scope, node);
     } else if (relation.pivot) {
       const beside = this.beside(relation.pivot, target.table, reads);
-      this.data("read", relation.pivot, `${message}: which ones belong together`, [...relation.keys, ...beside], [], scope, node);
+      this.data("read", relation.pivot, `${message}: which ones belong together`, [...relation.keys, ...beside, ...(own?.extra.get(relation.pivot) ?? [])], [], scope, node);
       this.data("read", target.table, message, [target.key, ...reads.filter((c) => !beside.includes(c))], [], scope, node);
     } else {
       if (relation.other) this.use(model.table, "read", [relation.other]);
       this.data("read", target.table, message, [...relation.keys, ...reads], [], scope, node);
     }
+    for (const [table, columns] of own?.extra ?? []) if (table !== relation.pivot) this.data("read", table, own!.inner.has(table) ? "Looked up inside this query" : `Joined to ${target.table}`, columns, [], scope, node);
+    if (own?.with.length && message.startsWith("Load")) this.eager(target, own.with, new Loaded(), scope, node, own.shaped);
     for (const [table, columns] of this.brings(target)) this.data("read", table, `A scope of ${target.klass.short} joins it`, [...columns], [], scope, node);
   }
 
@@ -2397,10 +2399,14 @@ export class Tracer {
       const target = this.led(relation);
       if (!target) { if (relation.kind === "morphTo") { this.use(model.table, "read", relation.keys); if (/^(associate|dissociate)$/.test(name)) for (const k of relation.keys) owner.pending.add(k); } this.unsure(`The relation ${name}() can lead to several tables`, scope, node); return OTHER; }
       const query = this.begin(target);
-      for (const c of this.conditions(model, relation, target)) query.reads.add(c);
+      const asked = this.conditions(model, relation, target);
+      for (const c of asked?.reads ?? []) query.reads.add(c);
       for (const k of relation.kind === "belongsTo" ? [relation.other ?? target.key] : relation.pivot ? [target.key] : relation.keys) query.reads.add(k);
       if (relation.pivot) query.extra.set(relation.pivot, new Set(relation.keys));
       if (relation.through) query.extra.set(relation.through.table, new Set(relation.through.keys));
+      for (const [table, columns] of asked?.extra ?? []) query.extra.set(table, new Set([...(query.extra.get(table) ?? []), ...columns]));
+      for (const table of asked?.inner ?? []) query.inner.add(table);
+      query.with.push(...(asked?.with ?? []));
       return Object.assign(query, { relation, pivotOf: model, of: owner });
     }
     const own = this.project.method(model.klass.name, name);
@@ -2988,7 +2994,7 @@ export class Tracer {
     if (query.relation?.pivot) {
       const beside = this.beside(query.relation.pivot, query.table, [...query.reads]); // $post->tags()->pluck("tag_id")
       for (const c of beside) query.reads.delete(c);
-      this.data("read", query.relation.pivot, "See which ones belong together", [...query.relation.keys, ...beside], [], scope, node);
+      this.data("read", query.relation.pivot, "See which ones belong together", [...query.relation.keys, ...beside, ...(query.extra.get(query.relation.pivot) ?? [])], [], scope, node);
     }
     this.data("read", query.table, [message, ...query.notes].join(" "), query.reads, [], scope, node);
     for (const [table, columns] of query.extra) if (table !== query.relation?.pivot) this.data("read", table, query.inner.has(table) ? "Looked up inside this query" : `Joined to ${query.table}`, columns, [], scope, node);

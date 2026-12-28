@@ -139,6 +139,12 @@ test("laravel-permission: names and models of its settings", () => {
   assert.equal(show(one), "role_user r:model_id,model_type,role_id | tags r:id,name | users");
 });
 
+test("laravel-permission: teams", () => {
+  const teams = { ...SPATIE, "config/permission.php": "<?php\nreturn [\n  'column_names' => [\n    'team_foreign_key' => 'club_id',\n  ],\n  'teams' => true,\n];" };
+  assert.equal(show(api("return User::first()->hasRole('x');", teams)), "model_has_roles r:club_id,model_id,model_type,role_id | roles r:id,name | users");
+  assert.match(show(api("User::first()->assignRole('x'); return 1;", teams)), /model_has_roles r:\S+ w:club_id,model_id,model_type,role_id/);
+});
+
 test("laravel-permission: its middleware", () => {
   const { apis } = project({ ...SPATIE, "routes/api.php": "Route::get('/a', fn () => 1)->middleware('role:admin'); Route::get('/b', fn () => 1)->middleware('permission:x');",
     "bootstrap/app.php": "return Application::configure()->withMiddleware(function ($m) { $m->alias(['role' => \\Spatie\\Permission\\Middleware\\RoleMiddleware::class, 'permission' => \\Spatie\\Permission\\Middleware\\PermissionMiddleware::class]); })->create();" });
