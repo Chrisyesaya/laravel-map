@@ -60,6 +60,9 @@ Found in Koel, Monica, BookStack, Crater and Firefly III:
 
 ### Added
 
+- The page puts the APIs of a controller together, says how many a search finds, and leads back with the back button of the
+  browser. `/` goes to the search, and the arrow keys through the list.
+- On a narrow screen the name of a file moves below its step, instead of squeezing the text.
 - The extension counts the APIs while it reads, and reading can be stopped. A file that is saved meanwhile no longer
   starts the reading over, which on a project of minutes meant that it never ended.
 - `--against`: what a branch changes in the tables behind each API, and dropped or renamed columns that code still names.
