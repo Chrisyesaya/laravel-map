@@ -2573,6 +2573,9 @@ export class Tracer {
         this.data("read", model.table, `Read the ${named} again`, [model.key], [], scope, node);
         if (given.length) this.eager(model, given.flatMap((a) => this.names(a, scope)), owner.loaded, scope, node, this.shapes(given, scope));
         return owner;
+      case "unsetRelation": case "unsetRelations": case "setRelation": case "setRelations": case "setHidden": case "setVisible": case "setAppends": case "mergeAppends": case "setConnection": case "setTable": case "syncOriginal": case "syncChanges":
+      case "makeHiddenIf": case "makeVisibleIf": case "mergeCasts": case "mergeFillable": case "mergeGuarded": case "withoutRelation": case "discardChanges": case "withoutTouching": case "setTouchedRelations": case "setPerPage":
+        return owner; // the row itself
       case "getConnection": return { is: "connection", name: model.connection };
       case "hasVerifiedEmail": this.property(owner, "email_verified_at", scope, node); return OTHER;
       case "markEmailAsVerified": case "markEmailAsUnverified": this.write("update", model, `Save whether the address of the ${named} is confirmed`, [model.key], ["email_verified_at"], false, scope, node); this.observe(owner, "update", scope, node); return OTHER;

@@ -90,3 +90,7 @@ test("a migration takes the way of the usual database, not of SQLite", () => {
   assert.equal(up("Schema::table('tags', function ($t) { if (in_array(DB::getDriverName(), ['mysql', 'mariadb'])) { $t->string('a'); } else { $t->string('b'); } });"), "id,name,a");
   assert.equal(up("Schema::table('tags', function ($t) { if (DB::getDriverName() === 'pgsql') { $t->string('a'); } else { $t->string('b'); } });", "DB_CONNECTION=pgsql"), "id,name,a");
 });
+
+test("a method of a row that gives the row back", () => {
+  for (const same of ["unsetRelation('user')", "setRelation('user', 1)", "setHidden([])", "makeHiddenIf(true, 'a')", "mergeCasts([])", "syncOriginal()"]) assert.equal(told(`return Post::first()->${same}->title;`).tables, "posts r:title", same);
+});
