@@ -49,3 +49,17 @@ const KNOWN: [title: string, body: string, expected: string][] = [
   ["withPivot() where a relation is loaded", "return Post::with(['tags' => fn ($q) => $q->select('tags.name')->withPivot('role')->wherePivot('tag_id', 1)])->get();", "post_tag r:post_id,tag_id | posts | tags r:id,name"],
 ];
 for (const [title, body, expected] of KNOWN) test(title, () => assert.equal(show(api(body, DOMAIN)), expected));
+
+const HELPERS = {
+  "composer.json": '{"autoload": {"psr-4": {"App\\\\": "app/"}, "files": ["app/helpers.php"]}}',
+  "app/helpers.php": "const BOTH = [\\App\\Models\\Post::class, \\App\\Models\\Comment::class]; const ONE = OTHER; define('OTHER', 'tags'); const LOOP = LOOP;",
+  "app/Models/Tokens.php": "trait Tokens { use \\Laravel\\Sanctum\\HasApiTokens { tokens as private own; } public function mine() { return $this->own(); } }",
+  "app/Models/User.php": "class User extends \\Illuminate\\Foundation\\Auth\\User { use Tokens; }",
+};
+const OUTSIDE: [title: string, body: string, expected: string][] = [
+  ["classes in a constant outside a class", "foreach (BOTH as $m) $m::where('user_id', 1)->first(); return 1;", "comments r:user_id | posts r:user_id"],
+  ["a table in define()", "return DB::table(ONE)->get();", "tags"],
+  ["a constant that names itself", "return DB::table(LOOP)->get();", "?"],
+  ["a method that a trait renamed in another trait", "return \\App\\Models\\User::first()->mine()->get();", "personal_access_tokens r:tokenable_id,tokenable_type | users"],
+];
+for (const [title, body, expected] of OUTSIDE) test(title, () => assert.equal(show(api(body, HELPERS)), expected));

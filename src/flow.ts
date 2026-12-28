@@ -1280,6 +1280,7 @@ export class Tracer {
       case "string": case "nowdoc": return { is: "text", value: node.value };
       case "encapsed": return written(node.value.map((part: Node) => this.asText(this.eval(part.expression ?? part, scope), scope, node)));
       case "nullkeyword": return NOTHING;
+      case "name": { const held = this.project.named(scope.file, node); return held ? this.eval(held.node, new Scope(held.file, null, null)) : OTHER; }
       case "yield": scope.results.push({ is: "array", keys: null, items: new Map(), each: this.eval(node.value, scope) }); return OTHER;
       case "yieldfrom": scope.results.push(this.eval(node.value, scope)); return OTHER;
       case "clone": if (node.properties) this.eval(node.properties, scope); return this.eval(node.what, scope);

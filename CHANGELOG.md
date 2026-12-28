@@ -115,6 +115,7 @@ Found in Krayin, Pterodactyl and OpnForm:
 - Middleware `auth:sanctum` and guards of Passport now name the tables of their tokens, apart from those of the API.
 - Constants of a class in a variable, `$class::TABLE`, headers after `$resource->response()`, and `withPivot()` where a
   relation is loaded. In hi.events 111 more APIs have no *Not certain*.
+- Constants outside a class, `const MODELS = [...]` and `define()`, and methods that a trait renames inside another trait.
 - `Route::resource('admin/tokens', ...)` had `{admin/token}` in its address instead of `{token}`.
 - An event that dispatches itself, as in `PostSeen::dispatch($post)`, when it is not in a folder `Events`; the condition of
   `dispatchIf()`, which was taken for the first value; and jobs in `withChain()`.

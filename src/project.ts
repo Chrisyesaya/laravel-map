@@ -70,6 +70,13 @@ export class Project {
   /** Classes that stand for a model, with that model. */
   private proxies = new Map<string, string>();
   /** Functions outside classes, by their full name in lower case. */
+  /** const NAMES = [...] and define("NAMES", [...]) outside a class. */
+  private constants = new Map<string, { file: File; node: Node }>();
+  named(file: File, node: Node): { file: File; node: Node } | null {
+    let held: { file: File; node: Node } | null = { file, node };
+    for (let i = 0; held?.node.kind === "name"; i++) held = i > 9 ? null : this.constants.get(this.resolve(held.file, held.node)) ?? this.constants.get(text(held.node).replace(/^\\/, "")) ?? null; // one can name another
+    return held;
+  }
   functions = new Map<string, { file: File; node: Node }>();
   /** Files that could not be read, with the reason. They are reported, not ignored. */
   broken: { path: string; reason: string }[] = [];
@@ -145,6 +152,7 @@ export class Project {
   private found(file: File, node: Node, vars: Map<string, Node>, klass: string | null): Found | null {
     const deeper = (n: Node, at: Found = { file, node: n, klass }) => this.value(at.file, n, at.file === file ? vars : new Map(), at.klass);
     if (node.kind === "variable") { const held = vars.get(node.name); return held && held !== node ? deeper(held) : null; }
+    if (node.kind === "name") { const held = this.named(file, node); return held && this.value(held.file, held.node, new Map(), null); }
     if (node.kind === "bin" && (node.type === "??" || node.type === "?:")) { const left = deeper(node.left); return !left || left.node.kind === "nullkeyword" ? deeper(node.right) : left; }
     if (node.kind === "staticlookup" && node.offset?.kind === "identifier" && text(node.offset) !== "class") {
       const name = ["selfreference", "staticreference"].includes(node.what.kind) || ["self", "static"].includes(text(node.what)) ? klass : this.resolve(file, node.what), found = name ? this.constant(name, text(node.offset)) : null;
@@ -222,6 +230,7 @@ export class Project {
         const held = node.what.kind === "variable" && node.what.name === "this" && owner ? this.property(owner, text(node.offset)) : null;
         return held ? this.literal(file, held, new Map(), owner) : null;
       }
+      case "name": { const held = this.named(file, node); return held && this.literal(held.file, held.node, new Map(), null); }
       case "magic": return node.value === "__DIR__" ? posix.dirname(`/${file.path}`) : null;
       case "staticlookup": {
         const name = ["selfreference", "staticreference"].includes(node.what.kind) || ["self", "static"].includes(text(node.what)) ? klass : this.resolve(file, node.what);
@@ -298,6 +307,8 @@ export class Project {
         if (node.kind === "namespace") { file.namespace = node.name; scan(node.children); }
         if (node.kind === "function") this.functions.set(`${file.namespace ? `${file.namespace}\\` : ""}${text(node.name)}`.toLowerCase(), { file, node });
         if (node.kind === "if" && node.body?.children) scan(node.body.children); // if (! function_exists(...))
+        if (node.kind === "constantstatement" || node.kind === "constant") for (const c of node.constants ?? []) this.constants.set(`${file.namespace ? `${file.namespace}\\` : ""}${text(c.name)}`, { file, node: c.value });
+        if (node.kind === "expressionstatement" && node.expression.kind === "call" && text(node.expression.what) === "define" && isString(args(node.expression)[0]) && args(node.expression)[1]) this.constants.set(args(node.expression)[0].value, { file, node: args(node.expression)[1] });
         if (node.kind === "usegroup" && (node.type === null || node.type === "function")) {
           for (const item of node.items) {
             const full = (node.name ? `${node.name}\\` : "") + item.name;
@@ -391,6 +402,13 @@ export class Project {
         const asked = other && owner !== klass ? text(other.method).toLowerCase() : wanted;
         const node = owner.node.body.find((n: Node) => n.kind === "method" && text(n.name).toLowerCase() === asked);
         if (node?.body) { found = { owner, node }; break search; }
+      }
+      for (const user of this.traits(klass)) { // the same in a trait that uses another one
+        const alias = user.node.body.filter((n: Node) => n.kind === "traituse").flatMap((n: Node) => n.adaptations ?? []).find((a: Node) => a.kind === "traitalias" && text(a.as).toLowerCase() === wanted);
+        for (const owner of alias ? this.traits(user) : []) {
+          const node = alias.trait && this.resolve(user.file, alias.trait) !== owner.name ? null : owner.node.body.find((n: Node) => n.kind === "method" && text(n.name).toLowerCase() === text(alias.method).toLowerCase());
+          if (node?.body) { found = { owner, node }; break search; }
+        }
       }
     }
     known.set(method, found);
