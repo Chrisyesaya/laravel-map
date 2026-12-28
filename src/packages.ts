@@ -562,6 +562,35 @@ trait Translatable {
 }
 ` };
 
+// Laravel itself: the rows behind $user->notifications. What notify() does is in flow.ts.
+const NOTIFIED = `<?php
+namespace Illuminate\\Notifications;
+
+class DatabaseNotification extends \\Illuminate\\Database\\Eloquent\\Model {
+  protected $table = 'notifications';
+  protected $guarded = [];
+  public function notifiable() { return $this->morphTo(); }
+  public function markAsRead() { $this->forceFill(['read_at' => 'x'])->save(); }
+  public function markAsUnread() { $this->forceFill(['read_at' => null])->save(); }
+  public function read() { return $this->read_at !== null; }
+  public function unread() { return $this->read_at === null; }
+  public function scopeRead($query) { return $query->whereNotNull('read_at'); }
+  public function scopeUnread($query) { return $query->whereNull('read_at'); }
+  public function newCollection(array $models = []) { return new DatabaseNotificationCollection($models); }
+}
+class DatabaseNotificationCollection extends \\Illuminate\\Database\\Eloquent\\Collection {
+  public function markAsRead() { $this->each(fn ($one) => $one->markAsRead()); }
+  public function markAsUnread() { $this->each(fn ($one) => $one->markAsUnread()); }
+}
+trait HasDatabaseNotifications {
+  public function notifications() { return $this->morphMany(DatabaseNotification::class, 'notifiable')->latest(); }
+  public function readNotifications() { return $this->morphMany(DatabaseNotification::class, 'notifiable')->latest()->whereNotNull('read_at'); }
+  public function unreadNotifications() { return $this->morphMany(DatabaseNotification::class, 'notifiable')->latest()->whereNull('read_at'); }
+}
+trait Notifiable { use HasDatabaseNotifications; }
+`;
+for (const name of ["Notifiable", "HasDatabaseNotifications", "DatabaseNotification"]) PACKAGES[`Illuminate\\Notifications\\${name}`] = { place: "vendor/laravel/framework", code: NOTIFIED };
+
 function SANCTUM(): string {
   return `<?php
 namespace Laravel\\Sanctum;
