@@ -50,7 +50,7 @@ export function project(files: Record<string, string>): Result {
   try {
     const all = { ...BASE, ...Object.fromEntries(Object.entries(files).map(([path, code]) => {
       const space = /^app\/(?:(.*)\/)?[^/]+\.php$/.exec(path);
-      return [path, code.startsWith("<?php") || !path.endsWith(".php") ? code : `<?php\n${space && path !== "app/helpers.php" ? `namespace App${space[1] ? `\\${space[1].replaceAll("/", "\\")}` : ""};\n` : ""}${USES}${code}`];
+      return [path, code.startsWith("<?php") || !path.endsWith(".php") || path.endsWith(".blade.php") ? code : `<?php\n${space && path !== "app/helpers.php" ? `namespace App${space[1] ? `\\${space[1].replaceAll("/", "\\")}` : ""};\n` : ""}${USES}${code}`];
     })) };
     for (const [path, code] of Object.entries(all)) { mkdirSync(dirname(join(root, path)), { recursive: true }); writeFileSync(join(root, path), code); }
     return analyze(root, "test");

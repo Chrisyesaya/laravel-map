@@ -117,7 +117,7 @@ type Value =
   | { is: "method"; /** [$this, "name"] or $this->name(...) */ found: { owner: Klass; node: Node }; self: Value }
   | { is: "object"; klass: string; props: Map<string, Value> }
   | { is: "request"; klass: string | null; rules: string[] | null }
-  | { is: "array"; keys: string[] | null; items: Map<string, Value>; /** Values without a key, in order. */ list?: Value[]; each?: Value; /** Has more keys, chosen while running. */ open?: boolean }
+  | { is: "array"; keys: string[] | null; items: Map<string, Value>; /** Values without a key, in order. */ list?: Value[]; each?: Value; /** Has more keys, chosen while running. */ open?: boolean; /** This is what a page of Blade gets: the names that the page can have. */ page?: string[] }
   | { is: "class"; klass: string }
   | { is: "text"; value: string }
   | { is: "number"; /** In a list that is written out, since names are made from it: "price_{$size}". */ value: string }
@@ -173,6 +173,8 @@ const KINDS = 8;
  * counts as doing the same again, whatever it is given, so that every method is still followed once. */
 /** What a call has done, to do it again without following it. */
 type Known = { /** Only the same for an API with these models in its address. */ address?: string; steps: Step[]; usage: Map<string, Usage>; result: Value; waiting: Map<Node, { file: File; line: number }>; ran: Set<Node>; /** It returned $this. */ itself?: boolean; /** What it wrote into its own object. */ after?: Map<string, Value>; /** The static properties it set. */ wrote?: Map<string, Value> };
+/** Variables that every page has, or that a component gets from its content. */
+const ALWAYS = new Set(["errors", "slot", "attributes", "loop", "message", "component", "app", "__env", "__data", "__path", "_instance", "this"]);
 const LOGIN = /^(login|logout|logoutCurrentDevice|logoutOtherDevices|attempt|attemptWhen|validate|once|loginUsingId|onceUsingId|sendResetLink|reset)$/;
 const CALLS = 5000;
 const CUT = `This API makes more than ${CALLS} calls. After those, a method that was already followed counts as doing the same again, also when it is given something else`;
@@ -188,10 +190,12 @@ class Scope {
   top = false;
   /** Parameters that cannot be null, with what was given for them. */
   sure = new Map<string, Value>();
+  /** The code of a page of Blade. What it writes is in the answer. */
+  page = false;
   /** Inside a condition or loop, where a return ends more than itself. */
   depth = 0;
   constructor(file: File, klass: Klass | null, self: Value | null) { this.file = file; this.klass = klass; this.self = self; }
-  copy(): Scope { const next = new Scope(this.file, this.klass, this.self); next.vars = new Map(this.vars); next.depth = 0; return next; }
+  copy(): Scope { const next = new Scope(this.file, this.klass, this.self); next.vars = new Map(this.vars); next.depth = 0; next.page = this.page; return next; }
 }
 
 export class Tracer {
@@ -293,6 +297,7 @@ export class Tracer {
             if (contract && made && this.project.classes.has(made)) this.bindings.set(contract, made);
           }
         }
+        if (node.kind === "call" && ["composer", "creator", "share"].includes(text(node.what.offset)) && (short(text(node.what.what)) === "View" || /view/i.test(node.what.what.loc?.source ?? ""))) this.readComposer(file, node);
         if (node.kind === "call" && !seen.has(node)) {
           for (const vars of (/^(listen|define)$/.test(text(node.what.offset)) ? loops().get(node) : null) ?? [new Map<string, Node>()]) this.readListener(file, node, vars);
         }
@@ -334,6 +339,19 @@ export class Tracer {
         for (const one of type?.kind === "uniontype" ? type.types : [type]) if (one?.kind === "name") this.listen(this.project.resolve(klass.file, one), text(method.name) === "handle" ? klass.name : `${klass.name}@${text(method.name)}`);
       }
     }
+  }
+
+  /** View::composer("layouts.*", MenuComposer::class) and View::share("menu", $menu) */
+  private readComposer(file: File, node: Node): void {
+    const [a, b] = args(node), home = [...this.project.classes.values()].find((k) => k.file === file) ?? null;
+    if (text(node.what.offset) === "share") {
+      if (!home || !this.project.is(home.name, "ServiceProvider")) return; // it is followed where it runs
+      for (const [key, value] of a?.kind === "array" ? a.items.map((i: Node) => [i?.key, i?.value]) : [[a, b]]) { const name = this.project.literal(file, key); if (name && value) this.everywhere.set(name, { file, node: value }); }
+      return;
+    }
+    const names = (a?.kind === "array" ? a.items.map((i: Node) => i?.value) : [a]).map((n: Node) => this.project.literal(file, n)).filter(Boolean) as string[];
+    const run = b?.kind === "closure" || b?.kind === "arrowfunc" ? { is: "function", node: b, scope: new Scope(file, home, home && { is: "class", klass: home.name }) } as Value : this.project.literal(file, b);
+    if (run) for (const name of names) this.composers.push({ fits: new RegExp(`^${name.replaceAll("/", ".").split("*").map((p) => p.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join(".*")}$`), run });
   }
 
   private listen(event: string, listener: string): void {
@@ -555,11 +573,17 @@ export class Tracer {
       this.parameters(handler.node, scope, [], route);
       scope.top = true;
       this.body(handler.node, scope);
-      if (handler.node.kind === "arrowfunc") { this.step({ kind: "respond", text: this.answer(handler.node.body) }, route.file, route.line); this.respond(scope.returned); }
+      if (handler.node.kind === "arrowfunc") { this.shaped(scope.returned, scope, handler.node); this.step({ kind: "respond", text: this.answer(handler.node.body) }, route.file, route.line); this.respond(scope.returned); }
     } else if (handler.kind === "method") {
       const found = this.project.method(handler.klass, handler.method), magic = found ? null : this.project.method(handler.klass, "__call");
       const klass = this.project.classes.get(handler.klass);
-      if (magic) {
+      if (!found && handler.method === "__invoke" && this.project.wired(handler.klass)) {
+        const scope = new Scope(route.file, null, null), node = { loc: { start: { line: route.line } } } as Node;
+        this.livewire(handler.klass, new Map(), scope, node, route);
+        const named = klass?.node.attrGroups?.flatMap((g: Node) => g.attrs).find((a: Node) => short(text(a.name)) === "Layout")?.args?.[0], layout = [isString(named) ? named.value : null, "components.layouts.app", "layouts.app"].find((n) => n && this.project.template(n));
+        if (layout) this.showOne(layout, new Map(), scope, node);
+        this.step({ kind: "respond", text: "Answer with a page" }, route.file, route.line);
+      } else if (magic) {
         const self = this.make(handler.klass, []);
         guards = this.steps.length;
         this.run(magic, self, [{ is: "text", value: handler.method }, { is: "array", keys: null, items: new Map() }], route);
@@ -795,6 +819,7 @@ export class Tracer {
 
   /** The answer holds every column of a model that is not hidden, and the relations it has loaded. */
   private respond(value: Value): void {
+    if (value.is === "array" && value.page) return; // a page sends what it writes
     if (value.is === "either") for (const one of value.options) this.respond(one);
     else if (value.is === "model" || value.is === "models") this.sent(value.model, value.loaded, value.only);
     else if (value.is === "field") for (const { table, column } of value.refs) this.use(table, "sent", [column]);
@@ -823,6 +848,204 @@ export class Tracer {
     if (node.kind === "variable") return `Answer with $${node.name}`;
     if (!json && calls[0]) return `Answer from ${name(calls[0])}()`;
     return "Answer 200";
+  }
+
+  // -- pages of Blade --------------------------------------------------------
+  /** Nothing that is written now is part of the answer, as in the page of a mail. */
+  private quiet = false;
+  /** Code that gives something to pages by their names, and what all pages share. */
+  private composers: { fits: RegExp; run: string | Value }[] = [];
+  private everywhere = new Map<string, { file: File; node: Node }>();
+
+  /** view("posts.show", ["post" => $post]): what the page gets. It is only followed when it is shown. */
+  private page(given: Node[], scope: Scope): Value {
+    const [name, ...rest] = given.map((a) => this.eval(a.kind === "namedargument" ? a.value : a, scope));
+    const names = name.is === "array" ? (name.list ?? []).flatMap((v) => texts(v)) : texts(name), first = name.is === "array" ? names.find((n) => this.project.template(n)) ?? names[0] : null;
+    const result: Value & { is: "array" } = { is: "array", keys: null, items: new Map(), open: name.is === "either" || name.is === "other", page: (first ? [first] : names).filter((n) => !n.includes(HOLE)) };
+    for (const more of rest) this.add(result, more);
+    return result;
+  }
+  /** View::share("post", $post), and view()->share([...]): every page after it knows it. */
+  private share(given: Node[], scope: Scope): Value {
+    const [first, second] = given.map((a) => this.eval(a, scope));
+    if (first?.is === "array") for (const [k, v] of first.items) this.setStatic(`page ${k}`, v);
+    else for (const k of texts(first ?? OTHER)) this.setStatic(`page ${k}`, second ?? OTHER);
+    return second ?? OTHER;
+  }
+  private add(page: Value & { is: "array" }, more: Value): void {
+    for (const one of more.is === "either" ? more.options : [more]) if (one.is === "array") for (const [k, v] of one.items) page.items.set(k, page.items.has(k) && more.is === "either" ? either([page.items.get(k)!, v]) : v);
+  }
+  private onPage(page: Value & { is: "array" }, name: string, given: Node[], scope: Scope, node: Node): Value {
+    if (/^(render|toHtml|renderSections|__toString|output|download|stream|save|getContent)$/.test(name)) { this.show(page, scope, node); given.forEach((a) => this.eval(a, scope)); return OTHER; }
+    if (name === "getData") return { ...page, page: undefined };
+    const values = given.map((a) => this.callable(a, scope) ?? this.eval(a, scope));
+    if (name === "with" && values.length > 1) for (const key of texts(values[0])) page.items.set(key, values[1]);
+    else if (name === "with" || name === "loadView") values.forEach((v) => this.add(page, v));
+    else if (/^with[A-Z]/.test(name) && values[0] && !/^with(Errors|Headers|Cookie|Exception)/.test(name)) page.items.set(camel(snake(name.slice(4))), values[0]);
+    return page;
+  }
+
+  /** The page of a mail knows the public properties of its class. */
+  private inMail(name: Value, data: Value, self: Value | null, scope: Scope, node: Node): void {
+    if (name.is === "other") { if (name.nothing) return; }
+    const page: Value & { is: "array" } = { is: "array", keys: null, items: self?.is === "object" ? this.seenIn(self.klass, self, scope, node) : new Map(), open: !texts(name).length, page: texts(name) };
+    this.add(page, data);
+    this.show(page, scope, node);
+  }
+
+  /** Whether something in here can lead to a table when other code looks into it. */
+  private carries(values: Iterable<Value>, depth = 0): boolean {
+    for (const v of values) {
+      if (["model", "models", "query", "function", "resource"].includes(v.is)) return true;
+      if (v.is === "object" && this.project.classes.has(v.klass)) return true;
+      if (depth < 3 && ((v.is === "either" && this.carries(v.options, depth + 1)) || (v.is === "array" && this.carries([...v.items.values(), ...(v.list ?? []), ...(v.each ? [v.each] : [])], depth + 1)))) return true;
+    }
+    return false;
+  }
+
+  private show(page: Value & { is: "array" }, scope: Scope, node: Node): void {
+    if ((!page.page!.length || page.open) && this.carries(page.items.values())) this.unsure("Which page is shown here is chosen while running", scope, node);
+    for (const name of page.page!) this.showOne(name, page.items, scope, node);
+  }
+  private showOne(name: string, vars: Map<string, Value>, scope: Scope, node: Node): void {
+    if (/^(mail|notifications|pagination)::/.test(name) && !this.project.template(name)) return; // of Laravel
+    const template = this.project.template(name);
+    if (!template) { if (this.carries(vars.values())) this.unsure(`The page ${name} was not found in the project`, scope, node); return; }
+    if ("reason" in template) { this.unsure(`The page ${name} could not be read: ${template.reason}`, scope, node); return; }
+    const given: Value & { is: "array" } = { is: "array", keys: null, items: new Map(vars), page: [name] };
+    for (const { fits, run } of this.composers) if (fits.test(name.replaceAll("/", "."))) {
+      if (typeof run !== "string") { this.invoke(run, [given], scope, node); continue; }
+      const [klass, method = "compose"] = run.split("@"), self = this.make(klass, []), found = this.project.method(klass, method);
+      if (found) this.follow(found, self, [given], scope, node);
+    }
+    const wanted = this.mentions(name);
+    for (const [k, v] of this.statics) if (k.startsWith("page ") && !given.items.has(k.slice(5)) && (!wanted || wanted.has(k.slice(5)))) given.items.set(k.slice(5), v);
+    for (const [k, held] of this.everywhere) if (!given.items.has(k) && wanted?.has(k)) given.items.set(k, this.eval(held.node, new Scope(held.file, null, null)));
+    const items = new Map([...given.items].filter(([k]) => !wanted || wanted.has(k)).sort(([a], [b]) => (a < b ? -1 : 1)));
+    this.follow({ owner: { ...outside(template.file), name: `page ${name}` }, node: template.node }, null, [{ is: "array", keys: null, items }], scope, node);
+  }
+
+  /** The variables that a page asks for, with the pages in it. Null when that cannot be known. */
+  private mentions(name: string, open = new Set<string>()): Set<string> | null {
+    if (this.mentioned.has(name)) return this.mentioned.get(name)!;
+    if (open.has(name)) return new Set();
+    open.add(name);
+    const template = this.project.template(name), result = new Set<string>();
+    let whole = true;
+    if (template && "node" in template) for (const n of walk(template.node.body)) {
+      if (n.kind === "variable") { if (typeof n.name === "string") result.add(n.name); else whole = false; }
+      if (n.kind !== "call" || n.what.kind !== "name") continue;
+      const called = text(n.what);
+      if (called === "get_defined_vars" || called === "compact") whole = false;
+      if (!/^__(include|each)/.test(called)) continue;
+      const given = args(n), first = called === "__includeWhen" ? given[1] : given[0];
+      if (!isString(first)) { whole = false; continue; }
+      const inner = this.mentions(first.value, open);
+      if (inner) for (const v of inner) result.add(v); else whole = false;
+    }
+    open.delete(name);
+    const found = whole ? result : null;
+    if (!open.size) this.mentioned.set(name, found);
+    return found;
+  }
+  private mentioned = new Map<string, Set<string> | null>();
+
+  /** What blade.ts made of the directives and components of a page. */
+  private inPage(name: string, given: Node[], scope: Scope, node: Node): Value | null {
+    const value = (n: Node | undefined): Value => (n ? this.callable(n, scope) ?? this.eval(n, scope) : OTHER);
+    const include = (names: string[], data: Value) => {
+      const page: Value & { is: "array" } = { is: "array", keys: null, items: new Map(scope.vars), page: names.filter((n) => !n.includes(HOLE)) };
+      if (page.page!.length < names.length || !names.length) page.open = true;
+      this.add(page, data);
+      this.show(page, scope, node);
+      return OTHER;
+    };
+    if (name === "__include") return include(texts(value(given[0]), true), value(given[1]));
+    if (name === "__part") { // @component does not hand on the variables around it
+      const page: Value & { is: "array" } = { is: "array", keys: null, items: new Map(), page: texts(value(given[0])) };
+      this.add(page, value(given[1]));
+      if (page.page!.length !== 1 || !/^(mail|notifications|pagination)::/.test(page.page![0])) this.show(page, scope, node);
+      return OTHER;
+    }
+    if (name === "__includeWhen") { value(given[0]); return include(texts(value(given[1]), true), value(given[2])); }
+    if (name === "__includeFirst") { const list = value(given[0]), names = (list.is === "array" ? list.list ?? [] : []).flatMap((v) => texts(v)), first = names.find((n) => this.project.template(n)) ?? names[0]; return include(first ? [first] : [], value(given[1])); }
+    if (name === "__each") {
+      const [names, rows, called] = given.map(value);
+      return include(texts(names, true), { is: "array", keys: null, items: new Map(texts(called ?? OTHER).map((k) => [k, this.element(rows ?? OTHER)])) });
+    }
+    if (name === "__props") { const list = value(given[0]); if (list.is === "array") for (const [k, v] of list.items) if (!scope.vars.has(k)) scope.vars.set(k, v); return OTHER; }
+    if (name === "__livewire") { 
+      const data = value(given[1]), items = data.is === "array" ? data.items : new Map<string, Value>(), held = value(given[0]), names = [...texts(held), ...(held.is === "class" ? [held.klass] : [])];
+      if (!names.length) this.unsure("Which Livewire component is shown here is chosen while running", scope, node);
+      for (const one of names) {
+        const path = one.replace(/^livewire:/, "").split(".").map((p) => studly(p.replaceAll("-", "_"))).join("\\");
+        const klass = [one, this.project.components.get(`livewire:${one}`), `App\\Livewire\\${path}`, `App\\Http\\Livewire\\${path}`, `App\\Livewire\\${path}\\Index`, `App\\Http\\Livewire\\${path}\\Index`].find((k) => k && this.project.classes.has(k));
+        if (klass) this.livewire(klass, items, scope, node); else this.unsure(`The Livewire component ${one} was not found in the project`, scope, node);
+      }
+      return OTHER;
+    }
+    if (name !== "__component") return null;
+    const data = value(given[1]), items = data.is === "array" ? data.items : new Map<string, Value>(), names = texts(value(given[0]));
+    if (!names.length && this.carries(items.values())) this.unsure("Which component is shown here is chosen while running", scope, node);
+    for (const one of names) this.component(one, items, scope, node);
+    return OTHER;
+  }
+  /** What a component of Livewire does when it is shown for the first time. Its actions are other requests. */
+  private livewire(klass: string, items: Map<string, Value>, scope: Scope, node: Node, route?: Route): void {
+    const self = this.make(klass, []);
+    if (self.is !== "object") return;
+    for (const [k, v] of items) self.props.set(k, v);
+    for (const name of ["boot", "mount", "booted", "rendering"]) {
+      const found = this.project.method(klass, name);
+      if (!found) continue;
+      const given = found.node.arguments.map((p: Node) => items.get(text(p.name)) ?? OTHER);
+      if (route && name === "mount") { const was = this.steps.length; this.run(found, self, given, { ...route, method: "GET" }); const last = this.steps.at(-1); if (this.steps.length > was && last?.kind === "respond") this.steps.pop(); } else this.follow(found, self, given, scope, node);
+    }
+    const render = this.project.method(klass, "render"), shown = render ? this.follow(render, self, [], scope, node) : null;
+    const vars = this.seenIn(klass, self, scope, node), usual = klass.replace(/^App\\(Http\\)?Livewire\\/, "").split("\\").map((p) => snake(p).replaceAll("_", "-")).join(".");
+    vars.set("this", self);
+    for (const page of shown?.is === "either" ? shown.options : [shown]) {
+      if (page && !(page.is === "array" && page.page)) continue; // written in the class
+      this.show(page?.is === "array" ? { ...page, items: new Map([...vars, ...page.items]) } : { is: "array", keys: null, items: vars, page: [`livewire.${usual}`] }, scope, node);
+    }
+  }
+  /** The public properties of a component, which its page knows by their names. */
+  private seenIn(klass: string, self: Value & { is: "object" }, scope: Scope, node: Node): Map<string, Value> {
+    const vars = new Map(self.props);
+    for (const owner of this.project.ancestry(klass)) for (const part of [owner, ...this.project.traits(owner)]) for (const n of part.node.body) {
+      if (n.kind === "propertystatement" && !n.isStatic) for (const p of n.properties) { const name = text(p.name); if (/^(private|protected)$/.test(n.visibility)) vars.delete(name); else if (!vars.has(name)) vars.set(name, this.property(self, name, scope, node)); }
+      if (n.kind === "method" && text(n.name) === "__construct") for (const p of n.arguments) if (p.flags > 1) vars.delete(text(p.name));
+    }
+    return vars;
+  }
+
+  private component(name: string, items: Map<string, Value>, scope: Scope, node: Node): void {
+    const [prefix, rest] = name.includes("::") ? name.split("::") : ["", name], path = rest.split(".").map((p) => studly(p.replaceAll("-", "_"))).join("\\"), named = this.project.components.get(name);
+    const tried = [named, prefix ? `${this.project.families.get(prefix) ?? ""}\\${path}` : null, ...(prefix ? [] : [`App\\View\\Components\\${path}`, `App\\View\\Components\\${path}\\${path.split("\\").at(-1)}`])];
+    const klass = tried.find((k) => k && this.project.classes.has(k));
+    if (klass) {
+      const wanted = this.project.method(klass, "__construct")?.node.arguments.map((p: Node) => text(p.name)) as string[] | undefined;
+      const self = this.make(klass, (wanted ?? []).map((n) => items.get(n) ?? OTHER)), render = this.project.method(klass, "render");
+      const shown = render ? this.follow(render, self, [], scope, node) : null, props = self.is === "object" ? this.seenIn(klass, self, scope, node) : new Map<string, Value>();
+      for (const page of shown?.is === "either" ? shown.options : [shown]) {
+        if (page && !(page.is === "array" && page.page)) continue; // its content is written in the class
+        const vars = new Map([...items, ...props]);
+        for (const owner of this.project.ancestry(klass)) for (const n of owner.node.body) if (n.kind === "method" && n.body && n.visibility !== "private" && n.visibility !== "protected" && !/^(__|render$)/.test(text(n.name)) && !vars.has(text(n.name))) vars.set(text(n.name), { is: "method", found: { owner, node: n }, self });
+        const target: Value & { is: "array" } = page?.is === "array" ? { ...page, items: new Map([...vars, ...page.items]) } : { is: "array", keys: null, items: vars, page: [`components.${name}`] };
+        this.show(target, scope, node);
+      }
+      return;
+    }
+    const base = prefix ? `${prefix}::components.${rest}` : `components.${rest}`, own = [named, base, `${base}.index`, `${base}.${rest.split(".").at(-1)}`].find((n) => n && this.project.template(n));
+    if (own) this.showOne(own, items, scope, node);
+    else if (!/^(mail|notifications|pagination)$/.test(prefix) && this.carries(items.values())) this.unsure(`The component ${name} was not found in the project`, scope, node);
+  }
+
+  /** What a page writes is in the answer. */
+  private written(value: Value): void {
+    if (value.is === "field") for (const { table, column } of value.refs) this.use(table, "sent", [column]);
+    else if (value.is === "either") value.options.forEach((o) => this.written(o));
+    else if (value.is === "model" || value.is === "models") this.respond(value); // as JSON
   }
 
   // -- calling ---------------------------------------------------------------
@@ -896,6 +1119,7 @@ export class Tracer {
     this.stack.push(id);
     const scope = new Scope(found.owner.file, found.owner, self), before = this.steps.length;
     scope.top = Boolean(route);
+    if (found.node.page) { scope.page = true; if (given[0]?.is === "array") for (const [k, v] of given[0].items) scope.vars.set(k, v); }
     this.parameters(found.node, scope, given, route);
     this.body(found.node, scope);
     this.stack.pop();
@@ -924,6 +1148,7 @@ export class Tracer {
     if (/^Illuminate\\Database\\(DatabaseManager|\w*Connection|Connection(Resolver)?Interface)$/.test(name)) return { is: "connection", name: "" }; // the same as DB
     if (/^Illuminate\\(Contracts\\)?Mail\\(Mailer|MailQueue|Factory|MailManager)$|\\AnonymousNotifiable$/.test(name)) return { is: "class", klass: "Illuminate\\Support\\Facades\\Mail" };
     if (/^Illuminate\\(Contracts\\)?(Foundation\\Application|Container\\Container|Events\\Dispatcher)$/.test(name)) return { is: "object", klass: name, props: new Map() }; // $app->make(...)
+    if (name === "Illuminate\\Contracts\\View\\Factory" || name === "Illuminate\\View\\Factory") return { is: "class", klass: "Illuminate\\Support\\Facades\\View" };
     if (name === "Illuminate\\Http\\Request") return { is: "request", klass: null, rules: null };
     if (/^Illuminate\\.*Collection$/.test(name)) return { is: "array", keys: null, items: new Map(), each: UNKNOWN };
     if (this.project.is(name, "FormRequest")) return { is: "request", klass: name, rules: null };
@@ -1142,7 +1367,7 @@ export class Tracer {
         this.over = false;
         return;
       case "expressionstatement": this.eval(node.expression, scope); return;
-      case "echo": node.expressions.forEach((e: Node) => this.asText(this.eval(e, scope), scope, node)); return;
+      case "echo": for (const e of node.expressions) { const value = this.asText(this.eval(e, scope), scope, node); if (scope.page && !this.quiet) this.written(value); } return;
       case "return": {
         if (scope.top && node.expr?.kind === "call" && node.expr.what.kind === "variable" && node.expr.what.name === "next") { // middleware lets the request pass
           if (scope.depth) this.at({ kind: "leave", text: "Let the request pass" }, scope, node);
@@ -1354,7 +1579,7 @@ export class Tracer {
       }
       case "cast": { const held = this.eval(node.expr, scope); return node.type === "string" ? this.asText(held, scope, node) : node.type === "object" && held.is === "array" ? { is: "object", klass: "stdClass", props: new Map(held.items) } : held; }
       case "include": this.eval(node.target, scope); this.unsure(`The code of ${source(node.target)} is not followed`, scope, node); return UNKNOWN;
-      case "variable": return node.name === "this" ? scope.self ?? OTHER : scope.vars.get(node.name) ?? UNKNOWN;
+      case "variable": return node.name === "this" ? scope.self ?? (scope.page ? scope.vars.get("this") : null) ?? OTHER : scope.vars.get(node.name) ?? (scope.page && ALWAYS.has(node.name) ? OTHER : UNKNOWN);
       case "assign": return this.assign(node, scope);
       case "call": return this.call(node, scope);
       case "propertylookup": case "nullsafepropertylookup": {
@@ -1404,8 +1629,13 @@ export class Tracer {
           if (model) return { ...one(model), pending: new Set(first?.is === "array" ? first.keys ?? [] : []), bound: "new" };
           if (this.project.is(klass, "JsonResource") || this.project.is(klass, "ResourceCollection")) return this.resource(klass, first ?? OTHER, scope, node);
           if (/^League\\Fractal\\Resource\\(Collection|Item|Primitive)$/.test(klass)) return this.fractal(klass, given, scope, node);
+          if (/\\Mailables\\Content$/.test(klass)) { // new Content(markdown: "mail.order", with: ["order" => $this->order])
+            const named: Node[] = node.arguments, at = (names: string[], place: number) => named.map((a, i) => ({ a, i })).filter(({ a, i }) => (a?.kind === "namedargument" ? names.includes(a.name) : i === place)).map(({ i }) => given[i]);
+            for (const name of [...at(["view"], 0), ...at(["html"], 1), ...at(["text"], 2), ...at(["markdown"], 3)]) this.inMail(name, at(["with"], 4)[0] ?? OTHER, scope.self, scope, node);
+            return { is: "class", klass };
+          }
           if (/^Symfony\\.*\\StreamedResponse$|^Illuminate\\.*\\StreamedEvent$/.test(klass)) { given.forEach((v) => { if (v.is === "function" || v.is === "method") this.invoke(v, [], scope, node); }); return { is: "class", klass }; } // it runs while the answer is sent
-          return this.project.classes.has(klass) ? this.make(klass, given) : (this.looks(klass, scope) || given.forEach((v) => { this.handed(v, short(klass), scope, node); this.leaves(klass, v, short(klass), scope, node); }), { is: "class", klass });
+          return this.project.classes.has(klass) ? this.make(klass, node.arguments.some((a: Node) => a?.kind === "namedargument") ? this.placed(klass, node, given) : given) : (this.looks(klass, scope) || given.forEach((v) => { this.handed(v, short(klass), scope, node); this.leaves(klass, v, short(klass), scope, node); }), { is: "class", klass });
         }));
       }
       case "array": {
@@ -1479,6 +1709,7 @@ export class Tracer {
 
   /** What an object does when it becomes the answer, and what a model adds to it by itself. */
   private shaped(value: Value, scope: Scope, node: Node, depth = 0): void {
+    if (value.is === "array" && value.page) { this.show(value, scope, node); return; }
     if (depth > 4) return;
     if (value.is === "either") value.options.forEach((o) => this.shaped(o, scope, node, depth + 1));
     if (value.is === "array") [...value.items.values(), ...(value.list ?? []), ...(value.each ? [value.each] : [])].forEach((v) => this.shaped(v, scope, node, depth + 1));
@@ -1695,6 +1926,10 @@ export class Tracer {
       if (magic && !this.declared(owner.klass, name)) return this.follow(magic, owner, [{ is: "text", value: name }], scope, node);
       if (!owner.props.has(name)) { const first = this.declared(owner.klass, name); if (first) owner.props.set(name, first); } // the same list each time, so that $this->data["x"] = ... is kept
       if (name === "job" && !owner.props.has(name) && this.project.ancestry(owner.klass).some((k) => k.node.body.some((n: Node) => n.kind === "traituse" && n.traits.some((t: Node) => /^(InteractsWithQueue|Queueable)$/.test(short(text(t))))))) return { is: "object", klass: "Illuminate\\Contracts\\Queue\\Job", props: new Map() }; // delete() takes it off the queue
+      if (!owner.props.has(name) && this.project.wired(owner.klass)) { // #[Computed] posts() and getPostsProperty() are $this->posts
+        const found = this.project.method(owner.klass, name) ?? this.project.method(owner.klass, `get${studly(name)}Property`);
+        if (found) { const value = this.follow(found, owner, [], scope, node); owner.props.set(name, value); return value; }
+      }
       return owner.props.get(name) ?? UNKNOWN;
     }
     const touch = (table: string) => { this.use(table, "read", [name]); if (this.sending) this.use(table, "sent", [name]); };
@@ -1880,7 +2115,10 @@ export class Tracer {
     if (whole) return this.callable(node, scope) ?? UNKNOWN;
     if (what.kind === "name") return this.fn(what.name.replace(/^\\/, ""), node, scope);
     if (what.kind === "staticlookup") return this.static(node, scope);
-    if (what.kind !== "propertylookup" && what.kind !== "nullsafepropertylookup") return this.invoke(this.eval(what, scope), args(node).map((a) => this.eval(a, scope)), scope, node);
+    if (what.kind !== "propertylookup" && what.kind !== "nullsafepropertylookup") {
+      const target = this.eval(what, scope), run = target.is === "function" ? target.node : target.is === "object" ? this.project.method(target.klass, "__invoke")?.node : null;
+      return this.invoke(target, this.handing(run, node, scope), scope, node);
+    }
     const owner = this.eval(what.what, scope), name = this.member(what.offset, scope);
     if (!name) {
       const given = args(node).map((a) => this.eval(a, scope));
@@ -1891,6 +2129,7 @@ export class Tracer {
       if (owner.is === "model" || owner.is === "query" || owner.is === "object") this.unsure(`The name of the method is chosen while running: ${source(what)}()`, scope, node);
       return OTHER;
     }
+    if ((name === "view" || name === "loadView") && (owner.is === "class" || (what.what.kind === "call" && text(what.what.what) === "response")) && args(node).length) return this.page(args(node), scope);
     // response()->json($order) sends the order
     if (name === "json" && what.what.kind === "call" && text(what.what.what) === "response") return args(node).map((a) => this.eval(a, scope))[0] ?? OTHER;
     return this.each(owner, (one) => this.on(one, name, node, scope));
@@ -1976,6 +2215,9 @@ export class Tracer {
     if (name === "app" || name === "resolve") return given.length ? this.resolved(this.eval(given[0], scope)) : { is: "class", klass: "App" };
     const own = this.project.functions.get(this.project.resolve(scope.file, node.what).toLowerCase()) ?? this.project.functions.get(name.toLowerCase());
     if (own) return this.inline({ owner: outside(own.file), node: own.node }, null, given, scope, node);
+    if (scope.page && name.startsWith("__")) { const done = this.inPage(name, given, scope, node); if (done) return done; }
+    if (name === "view") return given.length ? this.page(given, scope) : { is: "class", klass: "Illuminate\\Support\\Facades\\View" };
+    if (name === "response" && given.length) { const [held] = given.map((a) => this.eval(a, scope)); if (held.is === "array" && held.page) return held; return OTHER; }
     if (name === "call_user_func" || name === "call_user_func_array") return this.closure(given[0], scope, given.slice(1).map((a) => this.eval(a, scope)));
     if (name === "config" || name === "env") { given.forEach((a) => this.eval(a, scope)); return OTHER; }
     if (name === "request" && !given.length) return { is: "request", klass: null, rules: null };
@@ -2098,6 +2340,8 @@ export class Tracer {
       if (/^(withoutEvents|unguarded|withoutTouching|withoutTimestamps|withoutBroadcasting)$/.test(name)) return this.closure(given[0], scope, []);
       return this.query(this.begin(model), name, node, scope);
     }
+    if (!this.project.classes.has(klass) && last === "View" && name === "share" && given.length) return this.share(given, scope);
+    if (!this.project.classes.has(klass) && given.length && ((last === "View" && /^(make|first|file)$/.test(name)) || (last === "Response" && name === "view") || name === "loadView")) return this.page(given, scope);
     if (this.project.classes.has(klass)) {
       if (name === "withChain" && !this.project.method(klass, name)) { // Work::withChain([new Other])->dispatch($post)
         this.job(this.eval(given[0], scope), scope, node);
@@ -2105,7 +2349,7 @@ export class Tracer {
       }
       if ((/^dispatch/.test(name) || name === "broadcast") && !this.project.is(klass, "Facade") && !this.project.method(klass, name)) {
         if (/(If|Unless)$/.test(name)) this.eval(given[0], scope);
-        const made = this.make(klass, given.slice(/(If|Unless)$/.test(name) ? 1 : 0).map((a) => this.eval(a, scope)));
+        const from = /(If|Unless)$/.test(name) ? 1 : 0, made = this.make(klass, this.placed(klass, { arguments: node.arguments.slice(from) }, given.slice(from).map((a) => this.eval(a, scope))));
         if (this.project.method(klass, "handle") || this.project.method(klass, "__invoke")) this.job(made, scope, node); else this.fire(klass, made, scope, node);
         return OTHER;
       }
@@ -2236,7 +2480,20 @@ export class Tracer {
 
   /** A call into another class of the project becomes a step of its own when something happens there. */
   private inline(found: { owner: Klass; node: Node }, self: Value | null, given: Node[], scope: Scope, node: Node): Value {
-    return this.follow(found, self, this.ordered(found.node, given, scope), scope, node);
+    const written: Node[] = node.kind === "call" ? node.arguments : [], same = written.length === given.length && given.every((g, i) => g === written[i] || g === written[i].value); // args() leaves out the names
+    return this.follow(found, self, this.ordered(found.node, same ? written : given, scope), scope, node);
+  }
+  /** Values that were given by name, as in new Report(post: $post), in the order of the constructor. */
+  private placed(klass: string, node: Node, given: Value[]): Value[] {
+    const wanted: string[] | undefined = this.project.method(klass, "__construct")?.node.arguments.map((p: Node) => text(p.name)), result: Value[] = [];
+    if (!wanted || given.length !== node.arguments.length) return given;
+    node.arguments.forEach((a: Node, i: number) => { const at = a?.kind === "namedargument" ? wanted.indexOf(a.name) : i; result[at === -1 ? Math.max(result.length, wanted.length) : at] = given[i]; });
+    return Array.from(result, (v) => v ?? OTHER);
+  }
+  /** The values for what a class, a function or an object is given, in the order of its parameters. */
+  private handing(method: Node | null | undefined, node: Node, scope: Scope): Value[] {
+    if (method && node.arguments.some((a: Node) => a?.kind === "namedargument")) return this.ordered(method, node.arguments, scope);
+    return args(node).flatMap((a) => (a?.kind === "variadic" ? this.spread(a, scope, 8).list : [this.eval(a, scope)]));
   }
 
   /** What ...$values puts in the place of parameters. When the list is not known, each place that is left can hold any of it. */
@@ -2307,7 +2564,7 @@ export class Tracer {
   private followed(found: { owner: Klass; node: Node }, self: Value | null, values: Value[], scope: Scope, node: Node): Value {
     let result: Value = OTHER, steps: Step[];
     const alone = self !== null && self.is !== "query" && this.alone(found.node), print = () => [alone ? `of ${"klass" in self ? self.klass : self.is === "model" ? self.model.klass.name : self.is}` : fingerprint(self ?? NOTHING), ...values.map((v) => fingerprint(v))], before = this.remember ? print() : [null];
-    const key = before.includes(null) ? null : digest(`${found.owner.name || found.owner.file.path}::${text(found.node.name)}:${found.node.loc.start.line} ${found.owner.file.described && this.entry ? `${this.entry.file.path}:${this.entry.line}` : ""} ${this.sending} ${this.acting} ${this.state} ${before.join("\u0002")}`), again = this.calls >= CALLS ? this.latest.get(found.node) : undefined;
+    const key = before.includes(null) ? null : digest(`${found.owner.name || found.owner.file.path}::${text(found.node.name)}:${found.node.loc.start.line} ${found.owner.file.described && this.entry ? `${this.entry.file.path}:${this.entry.line}` : ""} ${this.sending} ${this.quiet} ${this.acting} ${this.state} ${before.join("\u0002")}`), again = this.calls >= CALLS ? this.latest.get(found.node) : undefined;
     const stored = key === null ? undefined : this.memory.get(key), known = (stored?.address === undefined || stored.address === this.address ? stored : undefined) ?? again;
     if (known?.address !== undefined) this.heeded = true;
     if (known && known === again) { this.short = true; this.cut = -1; }
@@ -2349,7 +2606,7 @@ export class Tracer {
       add(outer, this.usage);
       this.usage = outer;
     }
-    const name = (self !== null && self === scope.self && self.is !== "class") || !found.owner.name ? `${text(found.node.name)}()` : `${found.owner.short}::${text(found.node.name)}()`;
+    const name = found.node.page ? `the page ${found.node.page}` : (self !== null && self === scope.self && self.is !== "class") || !found.owner.name ? `${text(found.node.name)}()` : `${found.owner.short}::${text(found.node.name)}()`;
     if (steps.length) this.at({ kind: "call", text: name, steps }, scope, node);
     return result;
   }
@@ -2451,6 +2708,23 @@ export class Tracer {
     if (owner.is === "class" && short(owner.klass) === "App" && name === "call") return this.closure(given[0], scope, []);
     if (owner.is === "class" && short(owner.klass) === "App" && ["make", "makeWith", "get"].includes(name)) return this.resolved(this.eval(given[0], scope));
     if ((owner.is === "function" || owner.is === "method" || owner.is === "object") && name === "__invoke") return this.invoke(owner, given.map((a) => this.eval(a, scope)), scope, node);
+    if (this.quiet && /^(view|markdown|text)$/.test(name) && given.length && owner.is !== "array" && !(owner.is === "object" && this.project.method(owner.klass, name))) { // $this->view("mail.order") of a Mailable, and new MailMessage()->markdown(...)
+      const [page, data] = given.map((a) => this.eval(a?.kind === "namedargument" ? a.value : a, scope));
+      if (owner.is === "object" && texts(page).length) { // what with() gives comes later, so it is shown when the mail is ready
+        const later: Value & { is: "array" } = { is: "array", keys: null, items: new Map(), page: texts(page) };
+        this.add(later, data ?? OTHER);
+        owner.props.set("@page", later);
+        return owner;
+      }
+      if (texts(page).length) { this.inMail(page, data ?? OTHER, null, scope, node); return owner; }
+    }
+    if (name === "with" && owner.is === "object" && given.length && !this.project.method(owner.klass, name)) {
+      const later = owner.props.get("@page");
+      if (later?.is === "array") { this.onPage(later, name, given, scope, node); return owner; }
+    }
+    if (owner.is === "array" && owner.page) return this.onPage(owner, name, given, scope, node);
+    if (owner.is === "class" && short(owner.klass) === "View" && name === "share" && given.length) return this.share(given, scope);
+    if (owner.is === "class" && short(owner.klass) === "View" && /^(make|first|file)$/.test(name) && given.length) return this.page(given, scope);
     if (owner.is === "connection") return this.db(name, given, node, scope, owner.name);
     if (owner.is === "class" && short(owner.klass) === "Http") return this.http(owner, name, given, scope, node);
     if (owner.is === "class" && /^(Auth|Password)$/.test(short(owner.klass)) && LOGIN.test(name)) return this.login(name, given, scope, node, owner.klass.includes("@") ? owner.klass.split("@")[0] : undefined);
@@ -2557,7 +2831,7 @@ export class Tracer {
         if (this.whole(klass)) this.unsure(`${klass.short}::${name}() does not exist in the project`, scope, node);
         else if (!queued && this.outside(klass, name)) this.unsure(`${klass.short}::${name}() is code outside the project`, scope, node);
       }
-      return SAME.has(name) ? owner : OTHER;
+      return SAME.has(name) || (this.quiet && this.project.is(owner.klass, "Mailable")) ? owner : OTHER; // $this->subject("...")
     }
     if (owner.is === "model") return this.onModel(owner, name, node, scope);
     if (owner.is === "models" || (owner.is === "row" && owner.many) || owner.is === "array") {
@@ -2621,7 +2895,7 @@ export class Tracer {
       if (/^(chunk|split|splitIn|partition|sliding|chunkWhile|groupBy)$/.test(name) && (owner.is !== "array" || ((owner.each ?? owner.list?.[0])?.is === "object" && !owner.items.size))) return { is: "array", keys: null, items: new Map(), each: owner }; // lists of lists
       if (name === "flatMap") mapped = this.each(mapped, (one) => (one.is === "models" || one.is === "array" || (one.is === "row" && one.many) ? this.element(one) : one)); // the lists become one list
       if (name === "map" || name === "transform" || name === "flatMap" || name === "mapWithKeys" || name === "mapInto" || name === "through") return { is: "array", keys: null, items: new Map(), each: mapped };
-      return SAME.has(name) || /^(each|where.*|chunk|split|splitIn|partition|skip|slice|take|takeWhile|takeUntil|skipWhile|skipUntil|ensure|select|shuffle|nth|forPage|diff|intersect|duplicates|only|except|sliding|zip|pad|dedupe|getCollection|setCollection|items|withQueryString|appends|through|tap|pipe|when|unless|getIterator|lazy|remember|eager|values|collapse|flatten|sole|toBase|find|get|pull)$/.test(name) ? owner : item.is === "model" && !COUNTS.test(name) ? UNKNOWN : OTHER;
+      return SAME.has(name) || /^(each|where.*|chunk|split|splitIn|partition|skip|slice|take|takeWhile|takeUntil|skipWhile|skipUntil|ensure|select|shuffle|nth|forPage|diff|intersect|duplicates|only|except|sliding|zip|pad|dedupe|getCollection|setCollection|items|withQueryString|onEachSide|fragment|withPath|setPath|appends|through|tap|pipe|when|unless|getIterator|lazy|remember|eager|values|collapse|flatten|sole|toBase|find|get|pull)$/.test(name) ? owner : item.is === "model" && !COUNTS.test(name) ? UNKNOWN : OTHER;
     }
     const before = this.steps.length;
     for (const a of given) if (this.callable(a, scope)) this.closure(a, scope, []); else {
@@ -3701,7 +3975,14 @@ export class Tracer {
 
   private mail(node: Node, scope: Scope, given: Node[]): Value {
     const first = given.length > 1 ? this.eval(given[0], scope) : OTHER, to = first.is === "model" ? first : first.is === "models" ? one(first.model) : this.user(); // Notification::send($users, new Reminder)
-    for (const a of given) if (a?.kind === "closure" || a?.kind === "arrowfunc") this.closure(a, scope, []); else this.mailStep(a, scope, node, true, to);
+    if (given[1] && texts(first).length) { // Mail::send("mail.order", ["order" => $order], fn ($message) => ...)
+      const { quiet } = this;
+      this.quiet = true;
+      const steps = this.inside(() => { this.inMail(first, this.eval(given[1], scope), null, scope, node); });
+      this.quiet = quiet;
+      this.steps.push(...steps);
+      given.slice(2).forEach((a) => (this.callable(a, scope) ? this.closure(a, scope, []) : this.eval(a, scope)));
+    } else for (const a of given) if (a?.kind === "closure" || a?.kind === "arrowfunc") this.closure(a, scope, []); else this.mailStep(a, scope, node, true, to);
     this.at({ kind: "mail", text: "Send a message" }, scope, node);
     return OTHER;
   }
@@ -3709,12 +3990,21 @@ export class Tracer {
     const value = this.eval(content, scope);
     const parts = value.is === "object" ? ["toMail", "toArray", "toDatabase", "content", "build"].map((m) => this.project.method(value.klass, m)).filter((m) => m !== null) : [];
     const via = value.is === "object" ? this.project.method(value.klass, "via") : null, channels = via ? [...walk(via.node.body)].filter((n) => n.kind === "staticlookup" && text(n.offset) === "class").map((n) => this.project.resolve(via.owner.file, n.what)) : [], stored = via && [...walk(via.node.body)].some((n) => isString(n) && n.value === "database");
+    const { quiet: before } = this;
+    this.quiet = true;
     const steps = this.inside(() => {
-      parts.forEach((m) => this.run(m, value, [to]));
+      for (const m of parts) {
+        this.run(m, value, [to]);
+        const later = value.is === "object" ? value.props.get("@page") : undefined;
+        if (value.is !== "object" || later?.is !== "array") continue;
+        value.props.delete("@page");
+        this.show({ ...later, items: new Map([...this.seenIn(value.klass, value, scope, node), ...later.items]) }, new Scope(m.owner.file, m.owner, value), m.node);
+      }
       for (const klass of channels) { const send = this.project.method(klass, "send"); if (send) this.follow(send, this.make(klass, []), [to, value], scope, node); }
       if (via && to.is === "model") for (const k of this.project.ancestry(to.model.klass.name).flatMap((o) => [o, ...this.project.traits(o)])) for (const n of k.node.body) if (n.kind === "method" && n.body && /^routeNotificationFor[A-Z]/.test(text(n.name))) this.follow({ owner: k, node: n }, to, [value], scope, node);
       if (stored) this.data("create", this.tables.known("notifications").name, "Store the notification", [], ["id", "type", "notifiable_id", "notifiable_type", "data"], scope, node);
     });
+    this.quiet = before;
     if (!quiet || steps.length) this.at({ kind: "mail", text: value.is === "object" ? short(value.klass) : "Send a message", steps }, scope, node);
   }
 }
@@ -3775,7 +4065,7 @@ function fingerprint(value: Value, depth = 0): string | null {
       if (items === null || each === null) return null;
       let list = "";
       for (const v of value.list ?? []) { const f = fingerprint(v, depth + 1); if (f === null) return null; list += `${f};`; }
-      return `a:${value.keys}:${value.open}{${items}#${list}*${each}}`;
+      return `a:${value.keys}:${value.open}${value.page ? `:page ${value.page}` : ""}{${items}#${list}*${each}}`;
     }
     default: return null; // a query, or a function with the variables around it
   }
@@ -3917,7 +4207,7 @@ function both(a: Value & { is: "array" }, b: Value & { is: "array" }): Value {
   const items = new Map(a.items), list = Array.from({ length: Math.max(a.list?.length ?? 0, b.list?.length ?? 0) }, (_, i) => either([a.list?.[i], b.list?.[i]].filter((v) => v !== undefined)));
   for (const [k, v] of b.items) items.set(k, items.has(k) ? either([items.get(k)!, v]) : v);
   const each = [a.each, b.each].filter((v) => v !== undefined);
-  return { is: "array", keys: a.keys || b.keys ? [...new Set([...(a.keys ?? []), ...(b.keys ?? [])])] : null, items, list, each: each.length ? either(each) : undefined, open: Boolean(a.open || b.open || !a.keys || !b.keys) };
+  return { is: "array", keys: a.keys || b.keys ? [...new Set([...(a.keys ?? []), ...(b.keys ?? [])])] : null, items, list, each: each.length ? either(each) : undefined, open: Boolean(a.open || b.open || ((!a.keys || !b.keys) && !(a.page && b.page))), ...(a.page || b.page ? { page: [...new Set([...(a.page ?? []), ...(b.page ?? [])])] } : {}) };
 }
 
 /** The texts that a value can be. Those with a part that is not known count only when asked for. */

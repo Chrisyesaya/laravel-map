@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { join, posix, relative, resolve } from "node:path";
 import phpParser from "php-parser";
+import { compile } from "./blade.ts";
 import { PACKAGES, SETTINGS } from "./packages.ts";
 
 /** A node of the PHP syntax tree. The parser has no useful types, so its fields stay open. */
@@ -12,6 +13,8 @@ export type Node = any;
 /** A piece of code, with the file and class that its names belong to. */
 export interface Found { file: File; node: Node; klass: string | null }
 export interface File { path: string; namespace: string; uses: Map<string, string>; tree: Node; source: string; /** Not a file of the project, but the description of a package. */ described?: boolean }
+/** A page that was turned into PHP. */
+export type Template = { file: File; node: Node } | { reason: string };
 export interface Klass { name: string; short: string; file: File; node: Node; parent: string | null; interfaces: string[]; traits: string[] }
 
 const parser = new phpParser.Engine({
@@ -110,6 +113,71 @@ export class Project {
       const model = name.replace(/Proxy$/, "");
       if (parent === "Konekt\\Concord\\Proxies\\ModelProxy" && model !== name && this.classes.has(model)) this.proxies.set(name, model);
     }
+    this.readTemplates();
+  }
+
+  /** The pages of the project by their name, "posts.show" or "shop::cart". All are read at the start, and looked into when an API shows them. */
+  private readonly templates = new Map<string, { path: string; source: string; found?: Template }>();
+  /** Conditions that providers add to Blade. */
+  private readonly conditions = new Set<string>();
+  /** Components of Blade that have a name of their own, with their class. */
+  readonly components = new Map<string, string>();
+  /** Where the classes and the pages of components with a prefix are, as in "shop::cart". */
+  readonly families = new Map<string, string>();
+
+  private readTemplates(): void {
+    this.gather("resources/views", "");
+    for (const file of this.files) {
+      if (!/loadViewsFrom|Blade::|Livewire::component|addNamespace|callAfterResolving|->component/.test(file.source)) continue;
+      const klass = [...this.classes.values()].find((k) => k.file === file)?.name ?? null, say = (n: Node) => this.literal(file, n, new Map(), klass);
+      for (const node of walk(file.tree)) {
+        if (node.kind !== "call" || !node.what.offset) continue;
+        const name = text(node.what.offset), [a, b] = args(node), blade = /Blade|blade/.test(text(node.what.what));
+        if (name === "loadViewsFrom" || name === "addNamespace") {
+          const [place, prefix] = name === "loadViewsFrom" ? [say(a), say(b)] : [say(b), say(a)];
+          if (place && prefix) this.gather(place.startsWith(this.root) ? place.slice(this.root.length) : place, `${prefix}::`);
+        }
+        if (blade && name === "if") { const own = say(a); if (own) this.conditions.add(own); }
+        if (blade && name === "directive" && /<\?php\s+if\b/.test(node.loc?.source ?? "")) { const own = say(a); if (own) this.conditions.add(own); }
+        if (blade && name === "component") { const [x, y] = [say(a), say(b)]; if (x && y) { if (this.classes.has(x)) this.components.set(y, x); else this.components.set(x, y); } }
+        if (name === "component" && text(node.what.what) === "Livewire") { const [x, y] = [say(a), say(b)]; if (x && y) this.components.set(`livewire:${x}`, y); }
+        if (blade && name === "components" && a?.kind === "array") for (const item of a.items) { const [key, value] = [say(item?.key), say(item?.value)]; if (key && value) this.components.set(key, value); }
+        if (blade && name === "componentNamespace") { const [space, prefix] = [say(a), say(b)]; if (space && prefix) this.families.set(prefix, space); }
+        if (blade && name === "anonymousComponentPath") { const [place, prefix] = [say(a), say(b)]; if (place) this.gather(place, `${prefix ? `${prefix}::` : ""}components.`); }
+      }
+    }
+  }
+  /** Whether a class is a component of Livewire. */
+  wired(name: string): boolean { return this.ancestry(name).some((k) => k.parent?.startsWith("Livewire\\")); }
+  private gather(folder: string, prefix: string): void {
+    const root = join(this.root, folder), visit = (at: string, name: string): void => {
+      for (const one of readdirSync(at, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : 1))) {
+        if (one.name === "node_modules" || one.name === ".git") continue;
+        const path = join(at, one.name);
+        if (one.isDirectory()) visit(path, `${name}${one.name}.`);
+        else if (one.isFile() && one.name.endsWith(".blade.php")) {
+          const full = `${name}${one.name.slice(0, -10)}`, own = /^vendor\.([\w-]+)\.(.+)$/.exec(full); // resources/views/vendor/shop/cart.blade.php comes before the page of the package
+          if (this.templates.has(full)) continue;
+          const page = { path: local(this.root, path), source: this.read(path) };
+          this.templates.set(full, page);
+          if (own && !prefix) this.templates.set(`${own[1]}::${own[2]}`, page);
+        }
+      }
+    };
+    if (existsSync(root) && statSync(root).isDirectory()) visit(root, prefix);
+  }
+
+  /** The code of a page, or why it cannot be read. */
+  template(name: string): Template | null {
+    const page = this.templates.get(name.replaceAll("/", "."));
+    if (!page || page.found) return page?.found ?? null;
+    const file: File = { path: page.path, namespace: "", uses: new Map(), tree: null, source: page.source };
+    try { file.tree = parser.parseCode(compile(page.source, this.conditions), page.path); } catch (error) { return page.found = { reason: (error as Error).message.replace(/ on line \d+$/, "") }; }
+    this.scan(file);
+    this.functions.delete("template");
+    const node = file.tree.children.find((n: Node) => n.kind === "function");
+    node.page = name;
+    return page.found = { file, node };
   }
 
   private readonly described = new Set<string>();

@@ -86,3 +86,9 @@ test("groups of objects are lists of objects", () => {
   const files = { "app/D.php": "class D { public function go() { return DB::table('tags')->get(); } }", "app/S.php": "class S {\n/** @param Collection<int, \\App\\D> $l */\npublic function a(\\Illuminate\\Support\\Collection $l) { return $l->groupBy('x')->map(fn ($group) => $group->first()->go()); } }" };
   for (const list of ["unknown()", "collect([new \\App\\D])"]) assert.equal(show(api(`return app(\\App\\S::class)->a(${list});`, files)), "tags");
 });
+
+const NAMED: string[] = ["(new \\App\\D)->go(b: Post::first(), a: 1)", "app(\\App\\D::class)->go(1, c: 2, b: Post::first())", "\\App\\D::st(b: Post::first(), a: 1)", "(new \\App\\D)(b: Post::first(), a: 1)", "(new \\App\\N(b: Post::first(), a: 1))->b->comments",
+  "\\App\\N::dispatch(b: Post::first(), a: 1)", "\\App\\N::dispatchIf(true, b: Post::first(), a: 1)", "dispatch(new \\App\\N(b: Post::first()))", "(function ($a, $b = null) { return $b->comments; })(b: Post::first(), a: 1)"];
+const TAKES = { "app/D.php": "class D { public function go($a, $b = null, $c = null) { return $b->comments; } public static function st($a, $b = null) { return $b->comments; } public function __invoke($a, $b = null) { return $b->comments; } }",
+  "app/N.php": "class N { public function __construct(public $a = null, public $b = null) {} public function handle() { return $this->b->comments; } }" };
+for (const body of NAMED) test(`arguments by name: ${body}`, () => assert.equal(show(api(`${body}; return 1;`, TAKES)), "comments r:post_id | posts"));
