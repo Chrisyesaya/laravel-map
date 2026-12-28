@@ -2959,7 +2959,7 @@ export class Tracer {
   /** What a resource says that it stands for, in "@mixin Post" above it. */
   private mixin(klass: string): Value | null {
     const { file, node } = this.project.classes.get(klass) ?? {}, start = node?.loc?.start.offset;
-    const written = file && start !== undefined ? /@mixin\s+(\\?[\w\\]+)[^@]*\*\/\s*(?:#\[[^\n]*\]\s*)*(?:(?:final|readonly|abstract)\s+)*$/.exec(file.source.slice(Math.max(0, start - 2000), start))?.[1] : null;
+    const written = file && start !== undefined ? /@mixin\s+(\\?[\w\\]+)[^@]*\*\/\s*(?:#\[[^\n]*\][^\S\n]*(?:\n\s*|(?=[far]|$)))*(?:(?:final|readonly|abstract)\s+)*$/.exec(file.source.slice(Math.max(0, start - 2000), start))?.[1] : null;
     return written ? this.typed(file!, { kind: "name", name: written }) : null;
   }
 
