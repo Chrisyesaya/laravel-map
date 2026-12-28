@@ -1,7 +1,7 @@
 // What happens around an API: jobs, events, notifications, commands and logging out.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { api, show } from "./build.ts";
+import { api, flat, show } from "./build.ts";
 
 const FILES = {
   "app/Models/User.php": "class User extends \\Illuminate\\Foundation\\Auth\\User { use \\Illuminate\\Notifications\\Notifiable; protected $guarded = []; }",
@@ -63,3 +63,21 @@ const OUTSIDE: [title: string, body: string, expected: string][] = [
   ["a method that a trait renamed in another trait", "return \\App\\Models\\User::first()->mine()->get();", "personal_access_tokens r:tokenable_id,tokenable_type | users"],
 ];
 for (const [title, body, expected] of OUTSIDE) test(title, () => assert.equal(show(api(body, HELPERS)), expected));
+
+const TOLD: [title: string, body: string, expected: string, files?: Record<string, string>][] = [
+  ["on a foreach", "/** @var \\App\\Models\\Post $p */\nforeach (unknown() as $p) { $x = $p->comments; } return 1;", "comments r:post_id"],
+  ["inside a foreach", "foreach (unknown() as $p) {\n/** @var \\App\\Models\\Post $p */\n$x = $p->comments; } return 1;", "comments r:post_id"],
+  ["on an assignment, or null", "/** @var \\App\\Models\\Post|null $p */\n$p = session('x'); return $p?->comments;", "comments r:post_id"],
+  ["a collection", "/**\n * @var \\Illuminate\\Support\\Collection<int, \\App\\Models\\Post> $l\n */\n$l = session('x'); foreach ($l as $p) { $p->comments; } return 1;", "comments r:post_id"],
+  ["a list", "/** @var \\App\\Models\\Post[] $l */\n$l = session('x'); foreach ($l as $p) { $p->comments; } return 1;", "comments r:post_id"],
+  ["a parameter", "return app(\\App\\S::class)->a(session('x'));", "comments r:post_id", { "app/S.php": "class S {\n/**\n * Text.\n *\n * @param \\App\\Models\\Post $p The post\n */\npublic function a($p) { return $p->comments; } }" }],
+  ["not against what the code says", "/** @var \\App\\Models\\Tag $p */\n$p = Post::first(); return $p->comments;", "comments r:post_id | posts"],
+  ["nothing but text", "/** @var string $p */\n$p = session('x'); return $p;", ""],
+];
+for (const [title, body, expected, files] of TOLD) test(`a type in a comment: ${title}`, () => assert.equal(show(api(body, files)), expected));
+
+test("a relation of something that is not known", () => {
+  const texts = (body: string) => flat(api(body).steps).filter((s) => s.kind === "unsure").map((s) => s.text);
+  assert.deepEqual(texts("$t = session()->get('t'); foreach ($t['post']->comments as $c) { $c->body; } return 1;"), ["$t['post']->comments may load a relation, but it is not clear what $t['post'] is"]);
+  assert.deepEqual(texts("$t = session()->get('t'); return $t->title;"), []);
+});

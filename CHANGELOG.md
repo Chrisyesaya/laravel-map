@@ -114,6 +114,10 @@ Found in Krayin, Pterodactyl and OpnForm:
 - Controllers that answer through `__call()`. The map said that such an API can only answer with an error, in LibreNMS for
   115 of them.
 - What listens to `Login`, `Failed` and `Logout`, and the token that remembers a user.
+- A relation of something that is not known, as in `session('order')->tickets`, says *Not certain*. It was left out without a
+  word.
+- Types in comments, `/** @var Post $post */` and `@param Collection<int, Post> $posts`, are used where the code itself does
+  not tell. Where the code tells something else, the code counts.
 - Observers and functions at a change of a row that were registered in any way but the plainest: `$observers` of a service
   provider, a loop over models, `Post::created(...)` outside the model, `static::created([static::class, 'log'])`,
   `registerModelEvent()` and others. **They were left out without a word.** In Pelican this hid the activity log of 22

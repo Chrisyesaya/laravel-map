@@ -955,6 +955,7 @@ export class Tracer {
       scope.vars.set(name, value);
       if (parameter.type?.kind === "name" && !parameter.nullable && parameter.value?.kind !== "nullkeyword" && !parameter.variadic) scope.sure.set(name, value);
     });
+    this.believe(method, scope);
   }
 
   /** The models that the address of this API names, for $request->route("post") and $request->post. */
@@ -1088,8 +1089,49 @@ export class Tracer {
     else this.statement(method.body, scope);
   }
 
+  /** Types that comments give to variables, by the line of the code below them. */
+  private readonly comments = new Map<File, Map<number, [name: string, type: string][]>>();
+  private said(file: File, line: number): [name: string, type: string][] {
+    let known = this.comments.get(file);
+    if (!known) {
+      this.comments.set(file, known = new Map());
+      let at = 0, line1 = 1;
+      for (const found of file.described || !/@(var|param)\s/.test(file.source) ? [] : file.source.matchAll(/\/\*\*((?:(?!\*\/)[^])*)\*\/\s*(?:#\[[^\n]*\]\s*)*/g)) {
+        const said = [...found[1].matchAll(/@(?:var|param)\s+([^\s$][^$\n]*?)\s+\$(\w+)/g)].map((m): [string, string] => [m[2], m[1]]);
+        while (at < found.index + found[0].length) if (file.source.charCodeAt(at++) === 10) line1++;
+        if (said.length) known.set(line1, said);
+      }
+    }
+    return known.get(line) ?? [];
+  }
+
+  /** Uses such a comment for a variable of which nothing else is known. */
+  private believe(node: Node, scope: Scope): void {
+    for (const [name, type] of node.loc ? this.said(scope.file, node.loc.start.line) : []) {
+      const value = scope.vars.get(name), blank = (v: Value | undefined): boolean => !v || (v.is === "other" && !v.nothing) || (v.is === "array" && v.each === UNKNOWN && !v.list?.length && !v.items.size);
+      if (value?.is === "either" ? !value.options.some(blank) : !blank(value)) continue;
+      const told = this.commented(scope.file, type);
+      if (told) scope.vars.set(name, value?.is === "either" ? either([...value.options.filter((o) => !blank(o)), told]) : told);
+    }
+  }
+  private commented(file: File, written: string): Value | null {
+    const list = /^(?:[\\\w]*(?:Collection|Paginator)|array|list|iterable)<(?:[^<>,]+,\s*)?([\\\w]+)>$|^([\\\w]+)\[\]$/, parts = written.replace(/^\?/, "").split("|").map((p) => p.trim()).filter((p) => p !== "null");
+    const all = parts.map((part) => {
+      const many = list.exec(part), name = many?.[1] ?? many?.[2] ?? part;
+      if (!/^\\?[A-Z][\w\\]*$/.test(name)) return null;
+      const one = this.typed(file, { kind: "name", name, resolution: name.startsWith("\\") ? "fqn" : name.includes("\\") ? "qn" : "uqn" } as Node);
+      return !one || !many ? one : one.is === "model" ? { is: "models", model: one.model, loaded: new Loaded(), only: null } as Value : { is: "array", keys: null, items: new Map(), each: one } as Value;
+    }).filter((v) => v !== null);
+    return all.length ? either(all) : null;
+  }
+
   private statement(node: Node, scope: Scope): void {
     if (!node) return;
+    if (node.kind !== "foreach" && node.kind !== "block") this.believe(node, scope);
+    this.follows(node, scope);
+    if (node.kind === "expressionstatement" && node.expression.kind === "assign") this.believe(node, scope);
+  }
+  private follows(node: Node, scope: Scope): void {
     switch (node.kind) {
       case "block":
         for (const child of node.children) {
@@ -1140,6 +1182,7 @@ export class Tracer {
         const steps = this.inside(() => {
           if (node.key) this.into(node.key, list.is === "array" && !list.open && names.length ? either(names) : OTHER, scope);
           this.into(node.value, item, scope);
+          this.believe(node, scope);
           scope.depth++;
           this.statement(node.body, scope);
           scope.depth--;
@@ -1622,11 +1665,24 @@ export class Tracer {
     return texts(this.eval(offset?.kind === "encapsedpart" ? offset.expression : offset, scope))[0] ?? null;
   }
 
+  /** Names of relations that are no column of any table. */
+  private onlyRelations(): Set<string> {
+    if (!this.relationNames) {
+      this.relationNames = new Set([...this.models.values()].flatMap((m) => [...m.relations.keys()]));
+      for (const table of this.tables.values()) for (const c of table.columns.keys()) this.relationNames.delete(c);
+    }
+    return this.relationNames;
+  }
+  private relationNames: Set<string> | null = null;
+
   private property(owner: Value, name: string, scope: Scope, node: Node): Value {
     if (owner.is === "either") return either(owner.options.map((o) => this.property(o, name, scope, node)));
     if ((owner.is === "models" || owner.is === "array" || (owner.is === "row" && owner.many)) && HIGHER.has(name)) return this.element(owner);
     if (owner.is === "request") return name === "validator" && owner.klass ? owner : /^(headers|attributes|query|request|cookies|files|server|session|json)$/.test(name) ? OTHER : this.fromAddress(name) ?? UNKNOWN;
-    if (owner.is === "other" && owner.unknown) return UNKNOWN;
+    if (owner.is === "other" && !owner.nothing) { // $ticket->questions of something from the session runs a query, when that is a row
+      if (this.onlyRelations().has(name) && node.what?.kind !== "call") this.unsure(`${source(node)} may load a relation, but it is not clear what ${source(node.what)} is`, scope, node);
+      return owner.unknown ? UNKNOWN : OTHER;
+    }
     if (owner.is === "resource" && (name === "collection" || name === "resource")) return owner.inner;
     if (owner.is === "resource") { // $this->post, where the constructor of the resource got it as Post $post
       const maker = this.project.method(owner.klass, "__construct"), at = maker?.node.arguments.findIndex((p: Node) => p.flags && text(p.name) === name) ?? -1;
