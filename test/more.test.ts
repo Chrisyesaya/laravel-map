@@ -153,6 +153,15 @@ const cases: [name: string, body: string, expected: string, files?: Record<strin
   ["conditions that are added one by one", "$w = []; if ($request->a) $w[] = ['views', '>', 3]; $w['title'] = 2; return Post::where($w)->count();", "posts r:title,views"],
   ["a count loads no relations, but the rows after it do", "$q = Post::with('user'); $n = $q->count(); return $n ? 1 : $q->get();", "posts r:user_id | users r:id"],
   ["only a count", "return Post::with('user')->count();", "posts"],
+  ["a table that is a query in SQL", "return DB::table(DB::raw('(select user_id, count(*) n from posts group by user_id) t'))->where('n', 1)->get();", "posts r:user_id"],
+  ["the same in from() and fromRaw()", "DB::query()->fromRaw('(select title from posts) t')->get(); return DB::query()->from(DB::raw('(select body from comments) t'))->get();", "comments r:body | posts r:title"],
+  ["tables in SQL with short names", "return DB::table(DB::raw('posts p, users u'))->whereRaw('p.user_id = u.id')->get();", "posts r:user_id | users r:id"],
+  ["a join with a query in SQL", "return DB::table('users')->join(DB::raw('(select user_id, max(views) v from posts group by user_id) p'), 'p.user_id', '=', 'users.id')->select('p.v')->get();", "posts r:user_id,views | users r:id"],
+  ["a table with an index", "return Post::query()->from(DB::raw('posts use index (x)'))->where('title', 1)->get();", "posts r:title"],
+  ["a table in SQL that is not known", "return DB::table(DB::raw(\"({$request->x}) t\"))->get();", "?"],
+  ["a scope whose name is in a variable", "$m = 'published'; return Post::$m()->get();", "posts r:status"],
+  ["a method whose name is in a variable, in braces", "$m = 'find'; return Post::{$m}(1)->title;", "posts r:id,title"],
+  ["getRelationValue()", "return Post::first()->getRelationValue('user')->name;", "posts r:user_id | users r:id,name"],
   ["a query for DataTables", "return DataTables::of(Post::query())->addColumn('u', fn ($p) => $p->user->name)->make(true);", "posts r:user_id | users r:id,name"],
   ["QueryBuilder of Spatie", "return QueryBuilder::for(Post::class)->allowedFilters(['title'])->get();", "posts | ?"],
   ["with() and a function", "return with(Post::first(), fn ($p) => $p->title);", "posts r:title"],
@@ -249,3 +258,32 @@ for (const way of ["$this->note(...)", "self::note(...)", "[$this, 'note']", "[s
   { "app/Listeners/Sub.php": `class Sub { public function subscribe($events) { $events->listen('post.saved', ${way}); } public function note() { Tag::count(); } }` }), "tags"));
 test("listeners: names in $listen, and a method of a listener", () => assert.equal(listening("", "event('post.saved'); return 1;", {
   "app/Providers/EventServiceProvider.php": "class EventServiceProvider extends \\Illuminate\\Support\\ServiceProvider { protected $listen = ['post.saved' => ['App\\Listeners\\Note@other']]; }" }), "comments"));
+
+const RULES: [title: string, rules: string, expected: string, members?: string][] = [
+  ["in() with a query", "return ['a' => Rule::in(Post::pluck('title'))];", "posts r:title"],
+  ["requiredIf() with a function", "return ['a' => [Rule::requiredIf(fn () => Post::exists())]];", "posts"],
+  ["when(), with the rules it gives", "return ['a' => Rule::when(Post::exists(), ['exists:tags,name'])];", "posts | tags r:name"],
+  ["put together in steps", "$r = ['a' => 'required']; if (Post::exists()) { $r['b'] = 'exists:tags,name'; } return $r;", "posts | tags r:name"],
+  ["merged with those of another method", "return array_merge($this->base(), ['a' => 'exists:tags,name']);", "posts r:title | tags r:name", "private function base() { return ['c' => 'unique:posts,title']; }"],
+  ["different for each method", "return match ($this->method()) { 'POST' => ['a' => 'unique:posts,title'], default => ['a' => 'exists:tags,name'] };", "posts r:title | tags r:name"],
+  ["two returns", "if ($this->isMethod('POST')) { return ['a' => 'unique:posts,title']; } return ['a' => 'exists:tags,name'];", "posts r:title | tags r:name"],
+  ["exists() with more conditions", "return ['a' => Rule::exists('posts', 'title')->where('status', 1)->where(fn ($q) => $q->whereNull('views'))->withoutTrashed()];", "posts r:deleted_at,status,title,views"],
+  ["messages() with a query", "return ['a' => 'required'];", "tags r:name", "public function messages() { return ['a' => Tag::first()->name]; }"],
+  ["the model in the address", "return ['title' => Rule::unique('posts')->ignore($this->post->id)];", "posts r:id,title,user_id | users r:id,name", "public function authorize() { return $this->route('post')->user->name === 'x'; }"],
+  ["rules of a package", "return ['a' => \\Korridor\\LaravelModelValidationRules\\Rules\\UniqueEloquent::make(Tag::class, 'name', fn ($q) => $q->where('id', '>', 1))->ignore(1)];", "tags r:id,name"],
+  ["that cannot be known", "return config('rules');", "?"],
+];
+for (const [title, rules, expected, members = ""] of RULES) test(`rules: ${title}`, () => {
+  const bound = rules.includes("->post"); // a model in the address is read by its id
+  const { apis: [one] } = project({ "routes/api.php": `Route::put('/x${bound ? "/{post}" : ""}', [\\App\\Http\\Controllers\\X::class, 'x']);`, [`${C}X.php`]: `class X { public function x(\\App\\Http\\Requests\\R $request${bound ? ", Post $post" : ""}) { return 1; } }`,
+    "app/Http/Requests/R.php": `use Illuminate\\Validation\\Rule; use Korridor\\LaravelModelValidationRules\\Rules\\UniqueEloquent; class R extends \\Illuminate\\Foundation\\Http\\FormRequest { public function rules(): array { ${rules} } ${members} }`,
+    "database/migrations/2024_02_01_000000_d.php": Up("Schema::table('posts', function (Blueprint $t) { $t->softDeletes(); });") });
+  assert.equal(show(one), expected);
+});
+
+test("the same code behind two addresses gets the model of each", () => {
+  const { apis } = project({ "routes/api.php": "Route::put('/p/{item}', [\\App\\Http\\Controllers\\X::class, 'x']); Route::put('/t/{item}', [\\App\\Http\\Controllers\\X::class, 'y']);",
+    [`${C}X.php`]: "class X { public function x(Post $item) { return (new \\App\\Gone)->go(); } public function y(Tag $item) { return (new \\App\\Gone)->go(); } }",
+    "app/Gone.php": "class Gone { public function go() { return $this->in(); } private function in() { return request()->route('item')->delete(); } }" });
+  assert.deepEqual(apis.map(show), ["posts r:id d", "tags r:id d"]);
+});

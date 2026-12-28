@@ -78,6 +78,12 @@ Found in Krayin, Pterodactyl and OpnForm:
 - The login, registration and password traits of `laravel/ui`, with the methods that a controller replaces in them. Their APIs
   were *not certain*, without a table.
 - Listeners that a subscriber names with `$this->saved(...)` or `[$this, 'saved']` were left out in silence.
+- Rules of a request that are put together in steps, merged, or different for each method. Before, only the first list that
+  `rules()` returned was read, and the others were left out in silence. So were queries in `Rule::in()`, `Rule::requiredIf()`,
+  `Rule::when()`, `messages()`, `attributes()` and `validationData()`.
+- `$request->route('post')` and `$request->post` are the model in the address, also in middleware.
+- Tables that are written as SQL, as in `DB::table(DB::raw('(select ...) t'))`, `fromRaw()` and `join(DB::raw('posts p'), ...)`.
+- `Post::$scope()`, `getRelationValue()`, and the rules of `korridor/laravel-model-validation-rules`.
 - `count()`, `exists()` and `pluck()` no longer list the relations of `with()`: Laravel does not load them there.
 
 Found with CodeQL:

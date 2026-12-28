@@ -158,4 +158,45 @@ trait ResetsPasswords {
   protected function guard() { return Auth::guard(); }
 }
 ` },
+  // https://github.com/korridor/laravel-model-validation-rules
+  "Korridor\\LaravelModelValidationRules\\Rules\\ExistsEloquent": { place: "vendor/korridor/laravel-model-validation-rules", code: `<?php
+namespace Korridor\\LaravelModelValidationRules\\Rules;
+class ExistsEloquent {
+  private $builder = null;
+  private $ignored = null;
+  public function __construct(private $model, private $key = null, $builder = null) { $this->builder = $builder; }
+  public static function make($model, $key = null, $builder = null) { return new self($model, $key, $builder); }
+  public function query($builder) { $this->builder = $builder; return $this; }
+  public function ignore($id, $column = null) { $this->ignored = $column; return $this; }
+  public function withMessage($text) { return $this; }
+  public function withCustomTranslation($text) { return $this; }
+  public function uuid() { return $this; }
+  public function validate($attribute, $value, $fail) {
+    $row = new $this->model;
+    $query = $this->model::where($this->key ?? $row->getKeyName(), $value);
+    if ($this->builder) { $query = ($this->builder)($query); }
+    $query->exists();
+  }
+}
+` },
+  "Korridor\\LaravelModelValidationRules\\Rules\\UniqueEloquent": { place: "vendor/korridor/laravel-model-validation-rules", code: `<?php
+namespace Korridor\\LaravelModelValidationRules\\Rules;
+class UniqueEloquent {
+  private $builder = null;
+  private $ignored = null;
+  public function __construct(private $model, private $key = null, $builder = null) { $this->builder = $builder; }
+  public static function make($model, $key = null, $builder = null) { return new self($model, $key, $builder); }
+  public function query($builder) { $this->builder = $builder; return $this; }
+  public function ignore($id, $column = null) { $this->ignored = $column; return $this; }
+  public function withMessage($text) { return $this; }
+  public function withCustomTranslation($text) { return $this; }
+  public function uuid() { return $this; }
+  public function validate($attribute, $value, $fail) {
+    $row = new $this->model;
+    $query = $this->model::where($this->key ?? $row->getKeyName(), $value);
+    if ($this->builder) { $query = ($this->builder)($query); }
+    $query->exists();
+  }
+}
+` },
 };

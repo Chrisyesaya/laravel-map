@@ -100,6 +100,7 @@ const NONE = new Map<string, Entry>();
 type Query = { is: "query"; table: string | null; model: Model | null; reads: Set<string>; notes: string[]; extra: Map<string, Set<string>>; with: string[]; names?: Map<string, string>; /** What was written, until all joins are known. */ later?: { part: "column" | "select" | "raw" | "rawSelect"; text: string }[]; named?: Map<string, Ref[]>; /** Results of the queries inside this one, by the name they got. */ results?: Map<string, Map<string, Ref[]>>; only?: string[]; relation?: Relation; pivotOf?: Model;
   connection: string; /** The row whose relation this is. */ of?: Value & { is: "model" };
   /** It ran. */ done?: boolean; /** How many of the "later" the model itself asks for, in its scopes. */ start?: number; /** Tables that only a query inside this one uses. */ inner: Set<string>;
+  /** Rule::exists(...) and Rule::unique(...), which ask when something is validated. */ rule?: { kind: string; column: string | null };
   /** with(["items" => fn ($q) => ...]) */ shaped: Map<string, Value & { is: "function" }> };
 
 /** What a variable holds, as far as it is known. */
@@ -168,7 +169,7 @@ const KINDS = 8;
 /** Calls that are followed for one API. Few need a third of this. After it, a method that this API has already used
  * counts as doing the same again, whatever it is given, so that every method is still followed once. */
 /** What a call has done, to do it again without following it. */
-type Known = { steps: Step[]; usage: Map<string, Usage>; result: Value; waiting: Map<Node, { file: File; line: number }>; ran: Set<Node>; /** It returned $this. */ itself?: boolean; /** What it wrote into its own object. */ after?: Map<string, Value>; /** The static properties it set. */ wrote?: Map<string, Value> };
+type Known = { /** Only the same for an API with these models in its address. */ address?: string; steps: Step[]; usage: Map<string, Usage>; result: Value; waiting: Map<Node, { file: File; line: number }>; ran: Set<Node>; /** It returned $this. */ itself?: boolean; /** What it wrote into its own object. */ after?: Map<string, Value>; /** The static properties it set. */ wrote?: Map<string, Value> };
 const LOGIN = /^(attempt|attemptWhen|validate|once|loginUsingId|onceUsingId|sendResetLink|reset)$/;
 const CALLS = 5000;
 const CUT = `This API makes more than ${CALLS} calls. After those, a method that was already followed counts as doing the same again, also when it is given something else`;
@@ -460,8 +461,9 @@ export class Tracer {
 
   /** What a middleware does. That is the same for every API, so it is followed once, and has its own number of calls. */
   private guard(klass: string, found: { owner: Klass; node: Node }): Known {
-    const known = this.guarded.get(`${this.acting}|${klass}`);
+    const id = `${this.acting}|${klass}`, here = `${id}|${this.address}`, known = this.guarded.get(id) ?? this.guarded.get(here);
     if (known) return known;
+    this.heeded = false;
     const { usage, waiting, ran, statics, state, wrote } = this;
     Object.assign(this, { usage: new Map(), waiting: new Map(), ran: new Set(), statics: new Map(), state: "", wrote: new Map(), calls: 0, latest: new Map(), short: false, cut: Infinity });
     const steps = this.inside(() => {
@@ -474,7 +476,7 @@ export class Tracer {
       if (this.short) this.step({ kind: "unsure", text: CUT }, found.owner.file, found.node.loc.start.line);
     }).filter((s) => s.kind !== "respond"); // the last answer is that of the API
     const result: Known = { steps, usage: this.usage, result: OTHER, waiting: this.waiting, ran: this.ran };
-    this.guarded.set(`${this.acting}|${klass}`, result);
+    this.guarded.set(this.heeded ? here : id, result); // one that asks for a model in the address is followed for each
     Object.assign(this, { usage, waiting, ran, statics, state, wrote, calls: 0, latest: new Map(), short: false, cut: Infinity });
     return result;
   }
@@ -492,6 +494,9 @@ export class Tracer {
     this.calls = 0;
     this.latest = new Map();
     this.short = false;
+    this.addressed = this.inAddress(route);
+    this.address = [...this.addressed].map(([n, v]) => `${n}:${fingerprint(v)}`).join();
+    this.heeded = false;
     this.middleware(route);
     const before = this.usage;
     this.usage = new Map();
@@ -892,6 +897,27 @@ export class Tracer {
     });
   }
 
+  /** The models that the address of this API names, for $request->route("post") and $request->post. */
+  private addressed = new Map<string, Value>();
+  private address = "";
+  /** The code that runs asked for one of them, so that what it does is not the same for another address. */
+  private heeded = false;
+  private inAddress(route: Route): Map<string, Value> {
+    const { handler } = route, found = handler.kind === "method" ? this.project.method(handler.klass, handler.method) : null, method = handler.kind === "closure" ? handler.node : found?.node, result = new Map<string, Value>();
+    for (const [, name] of route.uri.matchAll(/\{(\w+)(?::\w+)?\??\}/g)) {
+      const parameter = method?.arguments.find((p: Node) => text(p.name) === name || snake(text(p.name)) === name), byHand = this.binders.get(name);
+      let value = parameter ? this.typed(found?.owner.file ?? route.file, parameter.type, found?.owner.name) : null;
+      if (value?.is !== "model" && byHand) this.inside(() => { value = this.invoke({ is: "function", node: byHand.node, scope: new Scope(byHand.file, null, null) }, [OTHER], new Scope(byHand.file, null, null), byHand.node); });
+      if (value?.is === "model") result.set(name, value);
+    }
+    return result;
+  }
+  private fromAddress(name: string): Value | undefined {
+    const known = this.addressed.get(name) ?? this.addressed.get(snake(name));
+    this.heeded = true;
+    return known;
+  }
+
   private routeKey(model: Model): string {
     const method = this.project.method(model.klass.name, "getRouteKeyName");
     const found = method && [...walk(method.node.body)].find((n) => n.kind === "return" && isString(n.expr));
@@ -906,9 +932,16 @@ export class Tracer {
     hook("prepareForValidation");
     if (allowed) this.run(allowed, request, []);
     const later = () => { hook("withValidator", [OTHER]); const more = hook("after"); if (more.is === "array") for (const one of more.list ?? []) this.invoke(one, [OTHER], scope, node); hook("passedValidation"); };
-    const found = rules && [...walk(rules.node.body)].find((n) => n.kind === "return" && n.expr?.kind === "array");
-    if (!found) { if (rules) this.unsure(`The rules of ${short(request.klass!)} are put together while running`, scope, node); later(); return request; }
-    const checked = this.rules(found.expr, new Scope(rules.owner.file, rules.owner, request), short(request.klass!));
+    for (const name of ["validationData", "messages", "attributes"]) hook(name);
+    if (!rules) { later(); return request; }
+    const [only] = rules.node.body.children, inner = new Scope(rules.owner.file, rules.owner, request), name = short(request.klass!);
+    let checked: string[] | null;
+    if (rules.node.body.children.length === 1 && only.kind === "return" && only.expr?.kind === "array") checked = this.rules(only.expr, inner, name);
+    else { // put together in steps, or different for each method
+      const made = this.run(rules, request, []), at = rules.node;
+      checked = this.ruleSet(made, name, inner, at);
+      if (!checked) this.unsure(`The rules of ${name} are put together while running`, scope, node);
+    }
     later();
     return { ...request, rules: checked };
   }
@@ -916,22 +949,48 @@ export class Tracer {
   /** Rules that are written in place, or were put into a variable first. */
   private anyRules(node: Node, scope: Scope, at: Node): string[] | null {
     if (node?.kind === "array") return this.rules(node, scope, "");
-    const held = this.eval(node, scope);
-    if (held.is !== "array" || !held.keys) { this.unsure("The rules are put together while running", scope, at); return null; }
-    this.at({ kind: "validate", text: held.keys.filter((k) => !k.includes("*")).join(", ") }, scope, at);
-    for (const [key, value] of held.items) {
-      const field = key.split(".").at(-1)!;
-      for (const one of value.is === "array" ? value.list ?? [] : value.is === "either" ? value.options : [value]) {
-        for (const written of texts(one, true)) this.ruleText(written, field, scope, at);
-        this.ruleCode(one, scope, at);
-      }
+    const checked = this.ruleSet(this.eval(node, scope), "", scope, at);
+    if (!checked) this.unsure("The rules are put together while running", scope, at);
+    return checked;
+  }
+
+  /** The rules in a value. Null when nothing is known about it. */
+  private ruleSet(value: Value, name: string, scope: Scope, at: Node): string[] | null {
+    const sets = (value.is === "either" ? value.options : [value]).filter((v) => !(v.is === "other" && v.nothing)), known = sets.filter((v) => v.is === "array" && (v.keys !== null || v.items.size > 0 || !v.open));
+    if (!known.length) return null;
+    const keys = new Set<string>();
+    for (const one of known) if (one.is === "array") for (const k of [...(one.keys ?? []), ...one.items.keys()]) keys.add(k);
+    this.at({ kind: "validate", text: `${name ? `${name}: ` : ""}${[...keys].filter((k) => !k.includes("*")).join(", ")}` }, scope, at);
+    for (const one of known) if (one.is === "array") for (const [key, rule] of one.items) this.checks(rule, key.split(".").at(-1)!, scope, at);
+    if (known.length < sets.length || known.some((v) => v.is === "array" && v.open)) this.unsure(`More rules${name ? ` of ${name}` : ""} are put together while running`, scope, at);
+    return [...new Set([...keys].map((k) => k.split(".")[0]))];
+  }
+
+  /** What the rules for one field ask the database, whatever form they have. */
+  private checks(value: Value, field: string, scope: Scope, at: Node): void {
+    if (value.is === "either") for (const one of value.options) this.checks(one, field, scope, at);
+    else if (value.is === "array") for (const one of value.list?.length ? value.list : [...value.items.values()]) this.checks(one, field, scope, at);
+    else if (value.is === "text") this.ruleText(value.value, field, scope, at);
+    else if (value.is === "query" && value.rule) {
+      if (!value.table) { this.unsure(`The table in the rule for ${field} is chosen while running`, scope, at); return; }
+      this.settle(value);
+      this.lookup(value.table, [value.rule.column ?? field, ...value.reads], value.rule.kind, field, scope, at);
+    } else this.ruleCode(value, scope, at);
+  }
+
+  /** Rule::exists("posts", "title"), Rule::when($condition, [...]) and the others. */
+  private rule(name: string, given: Node[], scope: Scope, node: Node): Value {
+    if (name === "exists" || name === "unique") {
+      const target = this.eval(given[0], scope), column = given[1] ? texts(this.eval(given[1], scope)) : [], [table] = [...this.classesOf(target), ...texts(target)], model = this.models.get(table ?? "");
+      return { ...fresh(table ? model?.table ?? table : null, null, model?.connection), rule: { kind: name, column: column[0] ?? null } };
     }
-    if (held.open) this.unsure("More rules are put together while running", scope, at);
-    return [...new Set(held.keys.map((k) => k.split(".")[0]))];
+    const held = given.map((a) => { const f = this.callable(a, scope); return f ? this.invoke(f, [OTHER, OTHER], scope, node) : this.eval(a, scope); });
+    if (name === "when" || name === "unless") return either(held.slice(1));
+    return name === "forEach" || name === "anyOf" ? held[0] ?? OTHER : OTHER;
   }
 
   private lookup(table: string, columns: string[], kind: string, field: string, scope: Scope, node: Node): void {
-    const [name, connection] = table.split(".").reverse(), owner = this.models.get(table)?.table ?? this.tables.known(name, connection).name;
+    const [name, connection] = table.split(":").at(-1)!.split(".").reverse(), owner = this.models.get(table)?.table ?? (this.tables.has(table) ? table : this.tables.known(name, connection).name);
     this.data("read", owner, `Check that ${field} ${kind === "unique" ? "is not taken yet" : "exists"}`, columns, [], scope, node);
   }
 
@@ -957,33 +1016,7 @@ export class Tracer {
     this.at({ kind: "validate", text: `${name ? `${name}: ` : ""}${keys.filter((k: string) => !k.includes("*")).join(", ")}` }, scope, list);
     for (const item of list.items) {
       if (!item) continue;
-      const field = isString(item.key) ? item.key.value.split(".").at(-1) : "", own = new Set<Node>();
-      for (const one of item.value.kind === "array" ? item.value.items.map((i: Node) => i?.value) : [item.value]) {
-        if (one?.kind === "closure" || one?.kind === "arrowfunc" || (one?.kind === "new" && one.what.kind === "name")) { for (const n of walk(one)) own.add(n); this.ruleCode(this.eval(one, scope), scope, item); }
-        else if (one && ["variable", "propertylookup", "staticlookup", "bin", "encapsed", "retif"].includes(one.kind)) { // "unique:" . self::TABLE
-          for (const n of walk(one)) own.add(n);
-          const held = this.eval(one, scope);
-          for (const v of held.is === "array" ? held.list ?? [] : held.is === "either" ? held.options : [held]) { for (const written of texts(v, true)) this.ruleText(written, field, scope, item); this.ruleCode(v, scope, item); }
-        }
-      }
-      for (const node of walk(item.value)) {
-        if (own.has(node)) continue;
-        if (isString(node)) this.ruleText(node.value, field, scope, item);
-        if (node.kind !== "call") continue;
-        if (node.what.kind !== "staticlookup" || text(node.what.what).split("\\").at(-1) !== "Rule" || !["exists", "unique"].includes(text(node.what.offset))) continue;
-        const [table, column] = args(node), [target] = [...this.classesOf(this.eval(table, scope)), ...texts(this.eval(table, scope))];
-        if (!target) { this.unsure(`The table in the rule for ${field} is chosen while running`, scope, item); continue; }
-        const query = fresh(this.models.get(target)?.table ?? target);
-        for (const outer of walk(item.value)) { // ->where("status", 1), ->ignore($id, "key") and ->where(fn ($q) => ...) after it
-          if (outer.kind !== "call" || outer.what.kind !== "propertylookup" || ![...walk(outer.what.what)].includes(node)) continue;
-          const [a, b] = args(outer), called = text(outer.what.offset);
-          if (called === "ignore" && isString(b)) query.reads.add(b.value);
-          if (called === "withoutTrashed" || called === "onlyTrashed") query.reads.add("deleted_at");
-          if (/^(where|using)/.test(called)) { if (isString(a)) query.reads.add(a.value); else this.closure(a, scope, [query]); }
-        }
-        this.settle(query);
-        this.lookup(target, [isString(column) ? column.value : field, ...query.reads], text(node.what.offset), field, scope, item);
-      }
+      this.checks(this.callable(item.value, scope) ?? this.eval(item.value, scope), isString(item.key) ? item.key.value.split(".").at(-1) : "", scope, item);
     }
     return [...new Set(keys.map((k: string) => k.split(".")[0]))] as string[];
   }
@@ -1465,7 +1498,7 @@ export class Tracer {
   private property(owner: Value, name: string, scope: Scope, node: Node): Value {
     if (owner.is === "either") return either(owner.options.map((o) => this.property(o, name, scope, node)));
     if ((owner.is === "models" || owner.is === "array" || (owner.is === "row" && owner.many)) && HIGHER.has(name)) return this.element(owner);
-    if (owner.is === "request") return /^(headers|attributes|query|request|cookies|files|server|session|json)$/.test(name) ? OTHER : UNKNOWN;
+    if (owner.is === "request") return /^(headers|attributes|query|request|cookies|files|server|session|json)$/.test(name) ? OTHER : this.fromAddress(name) ?? UNKNOWN;
     if (owner.is === "other" && owner.unknown) return UNKNOWN;
     if (owner.is === "resource" && (name === "collection" || name === "resource")) return owner.inner;
     if (owner.is === "resource") { // $this->post, where the constructor of the resource got it as Post $post
@@ -1809,6 +1842,12 @@ export class Tracer {
   }
 
   private staticOn(klass: string, node: Node, scope: Scope): Value {
+    const { offset } = node.what, chosen = offset.kind === "variable" ? offset : offset.kind === "encapsedpart" ? offset.expression : offset.kind === "literal" ? offset.value : null; // Post::$name() and Post::{$name}()
+    if (chosen) {
+      const names = texts(this.eval(chosen, scope));
+      if (names.length) return either(names.map((n) => this.staticOn(klass, { ...node, what: { ...node.what, offset: { ...offset, kind: "identifier", name: n } } }, scope)));
+      if (this.models.has(klass)) { this.unsure(`The method of ${short(klass)} is chosen while running`, scope, node); return OTHER; }
+    }
     const name = text(node.what.offset), last = short(klass), given = args(node);
     const model = this.models.get(klass);
     if (["parentreference"].includes(node.what.what.kind)) {
@@ -1854,6 +1893,7 @@ export class Tracer {
       return OTHER;
     }
     if (last === "App" && ["make", "makeWith", "get"].includes(name)) return this.resolved(this.eval(given[0], scope));
+    if (last === "Rule") return this.rule(name, given, scope, node);
     if (last === "Validator" && name === "make") {
       this.eval(given[0], scope);
       if (given[1]) return { is: "request", klass: null, rules: this.anyRules(given[1], scope, node) };
@@ -2016,7 +2056,8 @@ export class Tracer {
     let result: Value = OTHER, steps: Step[];
     const alone = self !== null && self.is !== "query" && this.alone(found.node), print = () => [alone ? `of ${"klass" in self ? self.klass : self.is === "model" ? self.model.klass.name : self.is}` : fingerprint(self ?? NOTHING), ...values.map((v) => fingerprint(v))], before = this.remember ? print() : [null];
     const key = before.includes(null) ? null : digest(`${found.owner.name || found.owner.file.path}::${text(found.node.name)}:${found.node.loc.start.line} ${found.owner.file.described && this.entry ? `${this.entry.file.path}:${this.entry.line}` : ""} ${this.sending} ${this.acting} ${this.state} ${before.join("\u0002")}`), again = this.calls >= CALLS ? this.latest.get(found.node) : undefined;
-    const known = (key === null ? undefined : this.memory.get(key)) ?? again;
+    const stored = key === null ? undefined : this.memory.get(key), known = (stored?.address === undefined || stored.address === this.address ? stored : undefined) ?? again;
+    if (known?.address !== undefined) this.heeded = true;
     if (known && known === again) { this.short = true; this.cut = -1; }
     if (known) {
       steps = known.steps;
@@ -2028,6 +2069,8 @@ export class Tracer {
       for (const [n, at] of known.waiting) if (!this.ran.has(n)) this.waiting.set(n, at);
     } else {
       this.calls++;
+      const heeded = this.heeded;
+      this.heeded = false;
       const outer = this.usage, wrote = this.wrote, cut = this.cut, depth = this.stack.length, waiting = this.waiting, ran = this.ran;
       this.usage = new Map();
       this.waiting = new Map();
@@ -2042,8 +2085,9 @@ export class Tracer {
       // Only when it left the given values as they were, and did not leave something out because of what runs around it.
       // What it wrote into its own object is kept as well, and written again the next time.
       const now = key !== null && kept && whole ? print() : null, after = now && self?.is === "object" && now[0] !== before[0] ? changes(old, self.props) : undefined;
-      if (now && now.slice(1).join("\u0002") === before.slice(1).join("\u0002") && (now[0] === before[0] || after)) this.memory.set(key!, { steps, usage: this.usage, result: kept!, waiting: this.waiting, ran: this.ran, itself, after, wrote: new Map([...this.wrote].map(([k, v]) => [k, copy(v) ?? v])) });
+      if (now && now.slice(1).join("\u0002") === before.slice(1).join("\u0002") && (now[0] === before[0] || after)) this.memory.set(key!, { ...(this.heeded ? { address: this.address } : {}), steps, usage: this.usage, result: kept!, waiting: this.waiting, ran: this.ran, itself, after, wrote: new Map([...this.wrote].map(([k, v]) => [k, copy(v) ?? v])) });
       this.latest.set(found.node, { steps, usage: this.usage, result: kept ?? OTHER, waiting: this.waiting, ran: this.ran });
+      this.heeded ||= heeded;
       for (const n of this.ran) { ran.add(n); waiting.delete(n); }
       for (const [n, at] of this.waiting) if (!ran.has(n)) waiting.set(n, at);
       for (const [k, v] of this.wrote) wrote.set(k, v);
@@ -2135,7 +2179,7 @@ export class Tracer {
       return { ...owner, keys: owner.keys?.filter((k) => !names.includes(k)) ?? null, items: new Map([...owner.items].filter(([k]) => !names.includes(k))) };
     }
     if (owner.is === "request") {
-      if (name === "route" && given.length) return UNKNOWN;
+      if (name === "route") return given.length ? either(texts(this.eval(given[0], scope)).map((n) => this.fromAddress(n) ?? UNKNOWN)) : { is: "object", klass: "Illuminate\\Routing\\Route", props: new Map() };
       const own = owner.klass ? this.project.method(owner.klass, name) : null;
       if (own) return this.inline(own, owner, node.arguments, scope, node);
       if (name === "user") return this.user(given[0] ? texts(this.eval(given[0], scope))[0] : undefined);
@@ -2153,6 +2197,10 @@ export class Tracer {
       if (name === "whenHas" && isString(given[0])) this.each(owner.inner, (inner) => this.property(inner, given[0].value, scope, node));
       if (RESOURCE.test(name)) { let result: Value = OTHER; for (const a of given) if (this.callable(a, scope)) result = this.closure(a, scope, [OTHER]); else this.eval(a, scope); return /^(when|unless|transform)/.test(name) ? result : owner; }
       return this.each(owner.inner, (inner) => this.on(inner, name, node, scope));
+    }
+    if (owner.is === "object" && owner.klass === "Illuminate\\Routing\\Route") {
+      const values = given.map((a) => this.eval(a, scope));
+      return /^(parameter|originalParameter)$/.test(name) && values[0] ? either(texts(values[0]).map((n) => this.fromAddress(n) ?? UNKNOWN)) : OTHER;
     }
     if (owner.is === "object") {
       if (name === "authorize") { this.authorize(given, scope, node); return OTHER; }
@@ -2362,6 +2410,7 @@ export class Tracer {
       case "getKeyName": return { is: "text", value: model.key };
       case "getQualifiedKeyName": return { is: "text", value: `${model.table}.${model.key}` };
       case "getMorphClass": return { is: "text", value: snake(model.klass.short) }; // stands for the name, which often becomes part of an alias
+      case "getRelationValue": return either(this.words(given[0], scope).map((k) => this.property(owner, k, scope, node)));
       case "getAttribute": case "getOriginal": case "only": { const refs = given.flatMap((a) => this.words(a, scope)).map((k) => this.property(owner, k, scope, node)); return merged(refs); }
       case "newInstance": { const first = given[0] && this.eval(given[0], scope); return { ...one(model), pending: new Set(first?.is === "array" ? first.keys ?? [] : []), bound: "new" }; }
       case "replicate": return { ...owner, bound: "new", pending: new Set([...(this.tables.get(model.table)?.columns.keys() ?? [])].filter((c) => c !== model.key)) };
@@ -2529,6 +2578,33 @@ export class Tracer {
   }
 
   /** A query inside another one: its tables belong to the outer one as well. */
+  /** What stands behind FROM or JOIN as SQL: "posts p" as a name, and "(select ...) t" or "posts p, users u" as a query of its own. */
+  private rawTable(text: string, connection: string): string | Query | null {
+    const plain = /^\s*([\w.$[\]"`]+)(?:\s+(?:as\s+)?(?!(?:use|force|ignore|with)\b)([\w"`]+))?(?:\s+(?:(?:use|force|ignore)\s+(?:index|key)|with\s*\().*)?\s*$/i.exec(text);
+    if (plain) return plain[2] ? `${plain[1]} as ${plain[2].replace(/["`]/g, "")}` : plain[1];
+    const found = readSql(`select * from ${text}`), names = new Map(found.tables.map((t) => [t.id, this.tables.known(t.name, connection, t.place).name]));
+    if (!found.tables.length || found.missing) return null;
+    const [first, ...rest] = found.tables, result = fresh(names.get(first.id)!, null, connection);
+    for (const c of first.reads) result.reads.add(c);
+    for (const t of rest) result.extra.set(names.get(t.id)!, new Set(t.reads));
+    result.named = new Map([...found.fields].map(([k, refs]) => [k, refs.map((ref) => ({ table: names.get(ref.table) ?? ref.table, column: ref.column }))]));
+    return result;
+  }
+  /** FROM or JOIN with a table that is written as SQL. */
+  private rawSource(query: Query, sql: Node, scope: Scope, node: Node): void {
+    const parts = (text: string): string[] => (text.includes("(") ? [text] : text.split(",")); // FROM posts p, users u
+    for (const text of texts(this.eval(sql, scope), true).flatMap(parts)) {
+      const made = this.rawTable(text, query.connection), label = /\)\s*(?:as\s+)?["`[]?(\w+)["`\]]?\s*$/i.exec(text)?.[1];
+      if (made === null) { this.unsure("The table in this SQL is chosen while running", scope, node); continue; }
+      if (typeof made === "string") { const table = this.table(query, made); if (!query.table) query.table = table; else if (table !== query.table) { if (!query.extra.has(table)) query.extra.set(table, new Set()); query.inner.delete(table); } continue; }
+      if (query.table) { this.absorb(query, made, scope, node); if (label) (query.results ??= new Map()).set(label, new Map(made.named)); continue; }
+      Object.assign(query, { table: made.table, names: new Map([...(query.names ?? []), ...(label ? [[label, made.table!] as const] : [])]), named: new Map(made.named) });
+      for (const c of made.reads) query.reads.add(c);
+      for (const [k, v] of made.extra) query.extra.set(k, v);
+    }
+    if (!texts(this.eval(sql, scope), true).length) this.unsure("The name of the table is chosen while running", scope, node);
+  }
+
   private absorb(query: Query, held: Value, scope: Scope, node: Node): void {
     if (held.is === "either") { held.options.forEach((o) => this.absorb(query, o, scope, node)); return; }
     let inner: Query;
@@ -2562,6 +2638,11 @@ export class Tracer {
 
   private query(query: Query, name: string, node: Node, scope: Scope): Value {
     const given = args(node), { model } = query;
+    if (query.rule) {
+      if (name === "ignore" || name === "ignoreModel") { given.slice(0, 1).forEach((a) => this.eval(a, scope)); if (isString(given[1])) query.reads.add(given[1].value); return query; }
+      if (name === "using") { this.closure(given[0], scope, [query]); return query; }
+      if (name === "withoutTrashed" || name === "onlyTrashed") { query.reads.add(isString(given[0]) ? given[0].value : "deleted_at"); return query; }
+    }
     const scoped = model && this.scoped(model, name);
     if (scoped) { // a scope can also end the query: return $query->paginate($limit)
       const made = this.run(scoped, one(model), [query, ...given.map((a) => this.eval(a, scope))]), ends = (made.is === "either" ? made.options : [made]).filter((o) => o.is !== "other");
@@ -2697,12 +2778,14 @@ export class Tracer {
       return query;
     }
     if (/^(left|right|cross)?[jJ]oin$/.test(name)) {
-      const names = this.words(given[0], scope);
+      const names = this.isRaw(given[0]) ? [] : this.words(given[0], scope);
+      if (this.isRaw(given[0])) this.rawSource(query, given[0], scope, node);
       for (const written of names) { const table = this.table(query, written); if (!query.extra.has(table)) query.extra.set(table, new Set()); query.inner.delete(table); }
-      if (!names.length) this.unsure("A join uses a table that is not written out", scope, node);
+      if (!names.length && !this.isRaw(given[0])) this.unsure("A join uses a table that is not written out", scope, node);
       for (const a of given.slice(1)) if (this.callable(a, scope)) this.closure(a, scope, [query]); else this.words(a, scope).filter((c) => /\w/.test(c) && !/^(inner|left|right|cross)$/.test(c)).forEach((c) => this.column(query, c));
       return query;
     }
+    if (name === "fromRaw" || (name === "from" && this.isRaw(given[0]))) { query.table = null; this.rawSource(query, given[0], scope, node); return query; }
     if (/^(left|right|cross)?[jJ]oin(Sub|Lateral)$|^leftJoinLateral$/.test(name) || name === "fromSub" || (name === "from" && !this.words(given[0], scope).length)) {
       const held = this.callable(given[0], scope) ?? this.eval(given[0], scope), [label] = given[1] ? this.words(given[1], scope) : [], from = /^from/.test(name);
       for (const one of held.is === "either" ? held.options : [held]) {
@@ -2982,6 +3065,7 @@ export class Tracer {
     }
     if (name === "table") {
       const held = this.callable(given[0], scope) ?? this.eval(given[0], scope), names = texts(held);
+      if (this.isRaw(given[0])) { const query = fresh(null, null, connection); this.rawSource(query, given[0], scope, node); return query; }
       if (["function", "method", "query"].includes(held.is)) { const query = fresh(null, null, connection); this.query(query, "from", node, scope); return query; }
       const all: Value[] = names.map((written) => { const query = fresh(null, null, connection); query.table = this.table(query, isString(given[1]) ? `${written} as ${given[1].value}` : written); return query; });
       if (!names.length || (held.is === "either" && held.options.some((o) => o.is === "other" || (o.is === "text" && o.value.includes(HOLE))))) all.push(fresh(null, null, connection));
