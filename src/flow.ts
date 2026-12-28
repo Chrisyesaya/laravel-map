@@ -27,7 +27,7 @@ export interface Step {
   steps?: Step[];
 }
 export interface Usage { read: Set<string>; write: Set<string>; sent: Set<string>; actions: Set<string> }
-export interface Flow { steps: Step[]; /** It makes more calls than are followed. */ cut: boolean; /** How many of the first steps run before the method: middleware, and the constructor of the controller. */ guards: number; tables: Map<string, Usage>; /** Tables that only the middleware uses. */ middleware: Map<string, Usage> }
+export interface Flow { steps: Step[]; /** It makes more calls than are followed. */ cut: boolean; /** How many of the first steps run before the method: middleware, and the constructor of the controller. */ guards: number; tables: Map<string, Usage>; /** What the middleware uses. */ middleware: Map<string, Usage> }
 
 /** Relations that are already loaded, with the columns when only some were asked for. */
 interface Entry { only: string[] | null; loaded: Loaded }
@@ -597,7 +597,7 @@ export class Tracer {
     } else this.step({ kind: "unsure", text: `The handler is not written out: ${handler.text}` }, route.file, route.line);
     if (this.short) this.step({ kind: "unsure", text: CUT }, route.file, route.line);
     for (const [, { file, line }] of this.waiting) this.step({ kind: "unsure", text: "This function is handed on, and may use a table. What runs it is not in the project" }, file, line);
-    return { steps: this.steps, cut: this.short, guards, tables: this.usage, middleware: new Map([...before].filter(([name]) => !this.usage.has(name))) };
+    return { steps: this.steps, cut: this.short, guards, tables: this.usage, middleware: before };
   }
 
   // -- noting ----------------------------------------------------------------

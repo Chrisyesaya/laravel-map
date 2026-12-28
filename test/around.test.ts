@@ -1,7 +1,7 @@
 // What happens around an API: jobs, events, notifications, commands and logging out.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { api, flat, show } from "./build.ts";
+import { api, flat, project, show } from "./build.ts";
 
 const FILES = {
   "app/Models/User.php": "class User extends \\Illuminate\\Foundation\\Auth\\User { use \\Illuminate\\Notifications\\Notifiable; protected $guarded = []; }",
@@ -92,3 +92,11 @@ const NAMED: string[] = ["(new \\App\\D)->go(b: Post::first(), a: 1)", "app(\\Ap
 const TAKES = { "app/D.php": "class D { public function go($a, $b = null, $c = null) { return $b->comments; } public static function st($a, $b = null) { return $b->comments; } public function __invoke($a, $b = null) { return $b->comments; } }",
   "app/N.php": "class N { public function __construct(public $a = null, public $b = null) {} public function handle() { return $this->b->comments; } }" };
 for (const body of NAMED) test(`arguments by name: ${body}`, () => assert.equal(show(api(`${body}; return 1;`, TAKES)), "comments r:post_id | posts"));
+
+test("what middleware does to a table that the API uses too stands beside it", () => {
+  const { apis } = project({ "routes/api.php": "Route::middleware(\\App\\Http\\Middleware\\Seen::class)->group(function () { Route::get('/a', [\\App\\Http\\Controllers\\C::class, 'a']); Route::get('/b', [\\App\\Http\\Controllers\\C::class, 'b']); });",
+    "app/Http/Middleware/Seen.php": "class Seen { public function handle($request, $next) { User::where('id', 1)->update(['name' => 'x']); return $next($request); } }",
+    "app/Http/Controllers/C.php": "class C { public function a() { return Tag::count(); } public function b() { return User::pluck('email'); } }" });
+  const users = apis.map((a) => a.tables.find((t) => t.name === "users"));
+  assert.deepEqual(users.map((t) => [t?.middleware, t?.write, t?.before]), [[true, ["name"], undefined], [false, [], { read: ["id"], write: ["name"] }]]);
+});
