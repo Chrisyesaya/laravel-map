@@ -330,7 +330,7 @@ export class Project {
 
   /** What a constant of a class, or of one that it extends, stands for. */
   constant(klass: string, name: string): { owner: Klass; value: Node } | null {
-    for (const owner of this.ancestry(klass)) for (const statement of owner.node.body) {
+    for (const owner of this.holders(klass)) for (const statement of owner.node.body) {
       const found = statement.kind === "classconstant" && statement.constants.find((c: Node) => text(c.name) === name);
       if (found) return { owner, value: found.value };
     }
@@ -420,6 +420,17 @@ export class Project {
     const used = file.uses.get(first);
     const full = used ? [used, ...rest].join("\\") : file.namespace ? `${file.namespace}\\${written}` : written;
     return this.proxies.get(full) ?? full;
+  }
+
+  /** Whatever can give a class its constants: what it extends, and the traits and interfaces of those. */
+  holders(name: string): Set<Klass> {
+    const result = new Set<Klass>(this.ancestry(name));
+    for (const k of result) { // what is added meanwhile is looked at as well
+      const wider = k.node.kind === "interface" ? [k.node.extends ?? []].flat().map((n: Node) => this.resolve(k.file, n)) : [];
+      for (const t of this.traits(k)) result.add(t);
+      for (const n of [...k.interfaces, ...wider]) { const found = this.classes.get(n); if (found) result.add(found); }
+    }
+    return result;
   }
 
   /** A class and everything it extends, as far as the project contains it. */
