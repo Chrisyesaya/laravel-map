@@ -2,7 +2,7 @@
 const DATA = JSON.parse(document.getElementById("data").textContent);
 
 // Steps are written once and named by their number. Inner steps come before those that hold them.
-for (const step of DATA.steps) step.steps = step.steps?.map((n) => DATA.steps[n]);
+for (const step of DATA.steps) { step.steps = step.steps?.map((n) => DATA.steps[n]); step.built = step.built?.map((n) => DATA.parts[n]); }
 for (const api of DATA.apis) api.steps = api.steps.map((n) => DATA.steps[n]);
 
 // A saved page remembers the language that was picked in it. The storage of a browser can be closed.
@@ -37,7 +37,10 @@ const own = (api) => api.tables.filter((t) => !t.middleware);
 const tables = DATA.tables.map((t) => ({ name: t.name, primary_key: t.columns.some((c) => c.name === "id") ? ["id"] : [],
   columns: t.columns.map((c) => ({ name: c.name, type: c.type, nullable: c.nullable, primary: c.name === "id", unique: false, references: c.references ? [`${c.references.table}.${c.references.column}`] : [] })),
   foreign_keys: t.columns.filter((c) => c.references && byName.get(c.references.table)?.columns.some((d) => d.name === c.references.column))
-    .map((c) => ({ columns: [c.name], table: c.references.table, ref_columns: [c.references.column], optional: c.nullable, one_to_one: false })) }));
+    .map((c) => ({ columns: [c.name], table: c.references.table, ref_columns: [c.references.column], optional: c.nullable, one_to_one: false, joined: t.inferred })) })); // a table without a migration has no foreign keys: what is known there comes from joins
+
+let everyJoin = null;
+const allJoins = () => (everyJoin ??= joinsOf(DATA.steps, tables));
 
 const LETTER = { read: "R", write: "W", sent: "S" };
 const MEANING = { read: "read", write: "changed", sent: "in the answer" };
@@ -59,6 +62,8 @@ const parts = (step) => (step.table ? [{ table: step.table, reads: step.reads ??
 
 const stage = h("div", { class: "stage" });
 let erd = null;
+/** What the two kinds of lines mean. Only those that are there are named. */
+const lines = h("ul", { class: "lines" }, [["", "foreign key in the migrations"], ["joined", "join in a query, without a foreign key"]].map(([kind, says]) => h("li", null, h("i", { class: `sample ${kind}`, "aria-hidden": "true" }), say(says))));
 function drawTables() {
   erd?.destroy();
   const used = state.tab === "apis" ? new Set(state.api ? own(state.api).map((t) => t.name) : []) : state.tab === "diagram" ? new Set() : neighbours(state.table);
@@ -67,7 +72,12 @@ function drawTables() {
   const shown = state.all || state.tab === "diagram" ? tables : tables.filter((t) => used.has(t.name)).map((t) => (state.tab === "apis" ? { ...t, columns: touched(t) } : t));
   if (!shown.length) { stage.replaceChildren(h("p", { class: "empty" }, say(state.tab === "diagram" ? "No table was found in this project." : "This API uses no table that is known."))); erd = null; return; }
   const names = new Set(shown.map((t) => t.name));
-  erd = createDiagram(shown.map((t) => ({ ...t, foreign_keys: t.foreign_keys.filter((fk) => names.has(fk.table)) })), {
+  const joins = state.tab === "apis" && !state.all ? joinsOf(state.api.steps, tables) : allJoins();
+  const lined = shown.map((t) => ({ ...t, foreign_keys: [...t.foreign_keys, ...joins.filter((j) => j.from === t.name).map((j) => j.fk)].filter((fk) => names.has(fk.table)) }));
+  const [keys, joined] = [false, true].map((kind) => lined.some((t) => t.foreign_keys.some((fk) => Boolean(fk.joined) === kind)));
+  lines.children[0].hidden = !keys || (state.tab !== "diagram" && !joined); // with one kind only there is nothing to tell apart
+  lines.children[1].hidden = !joined;
+  erd = createDiagram(lined, {
     columns: state.tab === "diagram" && !state.columns ? "keys" : "all", least: editor && state.tab !== "diagram" && 0.55, perRow: state.tab === "diagram" ? Math.max(4, Math.min(12, Math.round(Math.sqrt(tables.length * stage.clientWidth / Math.max(1, stage.clientHeight))))) : editor ? Math.min(4, Math.max(1, Math.floor(stage.clientWidth / 165))) : 4, marks, touched: (name) => (hovered ? parts(hovered).some((p) => p.table === name) : used.has(name)), selected: null, onselect: (name) => { if (name) { openTable(name); widen(false); } } });
   erd.inset.left = 24; erd.inset.right = 24; erd.inset.bottom = 24;
   stage.replaceChildren(erd.element);
@@ -76,6 +86,7 @@ function drawTables() {
 function neighbours(name) {
   const result = new Set([name]);
   for (const t of tables) for (const fk of t.foreign_keys) { if (t.name === name) result.add(fk.table); if (fk.table === name) result.add(t.name); }
+  for (const j of allJoins()) { if (j.from === name) result.add(j.fk.table); if (j.fk.table === name) result.add(j.from); }
   return result;
 }
 
@@ -84,8 +95,8 @@ const NAMES = { validate: "Check input", auth: "Permission", read: "Read", creat
   call: "Calls", job: "Job", event: "Event", observer: "Observer", mail: "Message", external: "Other service", stop: "Stop", respond: "Answer", leave: "Leave", unsure: "Not certain", note: "Note" };
 const GROUP = { read: "is-read", create: "is-write", update: "is-write", delete: "is-delete", if: "is-if", else: "is-if", loop: "is-loop", transaction: "is-transaction", stop: "is-stop", respond: "is-answer", unsure: "is-unsure", job: "is-later", event: "is-later", observer: "is-later", mail: "is-later", external: "is-later" };
 
-function place(step) {
-  const file = step.file.split("/").at(-1);
+function place(step, near = false) {
+  const file = near ? "" : step.file.split("/").at(-1); // ":22" next to a step of the same file
   if (editor) return h("button", { class: "place", type: "button", title: say(`Open ${step.file}, line ${step.line}`), onclick: () => editor.postMessage({ file: step.file, line: step.line }) }, `${file}:${step.line}`);
   return h("a", { class: "place", href: DATA.root ? `vscode://file/${encodeURI(`${DATA.root}/${step.file}`)}:${step.line}` : null, title: DATA.root ? say(`Open ${step.file}, line ${step.line}, in VS Code`) : `${step.file}${say(`, line ${step.line}`)}` }, `${file}:${step.line}`);
 }
@@ -103,13 +114,17 @@ function folding(title, steps, open) {
   fill();
   return box;
 }
+/** A query that was put together in several places: its parts in the order of the code, each with what it depends on. */
+/** Its place in the file is short next to a step of the same file. */
+const builtView = (step) => h("div", { class: "built" }, step.built.map((p) => h("div", { class: p.when ? "part sometimes" : "part" },
+  p.when && h("p", { class: "when" }, breaking(p.when.map(say).join(", "))), h("div", { class: "line" }, h("pre", { class: "query" }, php(p.code)), (p.line !== step.line || p.file !== step.file) && place(p, p.file === step.file)))));
 /** PHP that may break before an arrow, and never inside one. */
 const php = (code) => code.split("->").flatMap((part, i) => (i ? [h("wbr"), h("span", { class: "arrow" }, "->"), part] : [part]));
 function stepView(step, i, all) {
   const inner = step.steps?.length > 0, folded = inner && (["call", "job", "event", "observer"].includes(step.kind) && size(step.steps) > 8 || step.kind === "auth");
   // with('items.product') is one query in the code and three steps here: it is written once
   const last = all[i - 1], code = step.code && !(last?.code === step.code && last.line === step.line) ? step.code : null;
-  const box = h("div", { class: "box" }, h("span", { class: "kind" }, say(NAMES[step.kind])), h("div", { class: "what" }, h("div", { class: "line" }, h("span", { class: ["if", "loop", "leave"].includes(step.kind) ? "text code" : "text" }, breaking(["respond", "stop"].includes(step.kind) ? say(step.text).replace(/^(Answer|Stop|Jawab|Berhenti) /, "") : ["if", "validate", "external", "event"].includes(step.kind) || (step.kind === "auth" && !step.text.startsWith("May ")) ? step.text : say(step.text))), place(step)), code && h("pre", { class: "query" }, php(code)), step.sql && h("details", { class: "sql", open: step.sql.length < 400 }, h("summary", null, "SQL"), h("pre", { class: "query" }, step.sql)), columns(step)));
+  const box = h("div", { class: "box" }, h("span", { class: "kind" }, say(NAMES[step.kind])), h("div", { class: "what" }, h("div", { class: "line" }, h("span", { class: ["if", "loop", "leave"].includes(step.kind) ? "text code" : "text" }, breaking(["respond", "stop"].includes(step.kind) ? say(step.text).replace(/^(Answer|Stop|Jawab|Berhenti) /, "") : ["if", "validate", "external", "event"].includes(step.kind) || (step.kind === "auth" && !step.text.startsWith("May ")) ? step.text : say(step.text))), place(step)), code && (step.built ? builtView(step) : h("pre", { class: "query" }, php(code))), step.sql && h("details", { class: "sql", open: step.sql.length < 400 }, h("summary", null, "SQL"), h("pre", { class: "query" }, step.sqlParts ? step.sqlParts.map((p) => (p.sometimes ? h("mark", null, p.text) : p.text)) : step.sql), step.sqlParts && h("p", { class: "when" }, say("The marked part is only there in some cases."))), columns(step)));
   const item = h("li", { class: `step ${GROUP[step.kind] ?? ""}` }, box,
     inner && folding(step.kind === "if" ? say("then") : step.kind === "transaction" ? say("inside the transaction") : step.kind === "loop" ? say("each time") : many(size(step.steps), "step"), step.steps, !folded));
   if (step.table) {
@@ -307,7 +322,7 @@ document.body.append(...[
     DATA.unreached.length > 0 && h("details", { class: "problems" }, h("summary", null, say(`${DATA.unreached.length} ${DATA.unreached.length === 1 ? "method uses" : "methods use"} tables outside the APIs`)), h("p", { class: "muted" }, say("No API was found that leads here: a command, scheduled work, code that nothing calls, or a call that could not be followed.")),
       h("ul", null, DATA.unreached.map((u) => h("li", null, u.name, " ", h("span", { class: "muted" }, `${u.file}:${u.line}`)))))),
   main,
-  h("section", { class: "diagram", "aria-label": say("Tables") }, h("div", { class: "bar" }, h("ul", { class: "legend" }, Object.entries(LETTER).map(([key, letter]) => h("li", null, h("i", { class: `mark ${key}` }, letter), say(MEANING[key])))), h("span", { class: "lines" }, say("A line joins a column to the table that it refers to.")), everything, whole,
+  h("section", { class: "diagram", "aria-label": say("Tables") }, h("div", { class: "bar" }, h("ul", { class: "legend" }, Object.entries(LETTER).map(([key, letter]) => h("li", null, h("i", { class: `mark ${key}` }, letter), say(MEANING[key])))), lines, everything, whole,
     h("button", { type: "button", onclick: () => erd?.fit() }, say("Fit")), full), stage)].filter(Boolean));
 
 if (editor) {

@@ -15,7 +15,30 @@ export function rowOffset(columns, name) {
   return index < 0 ? HEAD / 2 : HEAD + PAD + index * ROW + ROW / 2;
 }
 
-export const edgeKey = (table, fk) => `${table.name}\u0000${fk.columns.join("\u0000")}\u0000${fk.table}`;
+export const edgeKey = (table, fk) => `${table.name}\u0000${fk.columns.join("\u0000")}\u0000${fk.table}\u0000${fk.ref_columns.join("\u0000")}`;
+
+/** The columns that queries join, as lines from one table to another: { from, fk }. A pair of columns that a foreign key
+ * puts together has a line already, whichever way round the query writes it. */
+export function joinsOf(steps, tables) {
+  const pair = (a, x, b, y) => [`${a}.${x}`, `${b}.${y}`].sort().join(" "), columns = new Map(tables.map((t) => [t.name, new Set(t.columns.map((c) => c.name))]));
+  const known = new Set(tables.flatMap((t) => t.foreign_keys.map((fk) => pair(t.name, fk.columns[0], fk.table, fk.ref_columns[0])))), found = [], seen = new Set();
+  const look = (list) => {
+    for (const s of list) {
+      if (seen.has(s)) continue;
+      seen.add(s);
+      for (const [a, x, b, y] of s.joins ?? []) {
+        const key = pair(a, x, b, y);
+        if (known.has(key) || !columns.get(a)?.has(x) || !columns.get(b)?.has(y)) continue;
+        known.add(key);
+        const [from, column, table, other] = x === "id" && y !== "id" ? [b, y, a, x] : [a, x, b, y];
+        found.push({ from, fk: { columns: [column], table, ref_columns: [other], optional: false, one_to_one: false, joined: true } });
+      }
+      look(s.steps ?? []);
+    }
+  };
+  look(steps);
+  return found;
+}
 
 function levels(tables, byName) {
   const level = new Map(), open = new Set();
@@ -25,14 +48,34 @@ function levels(tables, byName) {
     open.add(name);
     let result = 0;
     for (const fk of byName.get(name).foreign_keys) {
-      if (fk.table !== name && byName.has(fk.table)) result = Math.max(result, depth(fk.table) + 1);
+      if (!fk.joined && fk.table !== name && byName.has(fk.table)) result = Math.max(result, depth(fk.table) + 1);
     }
     open.delete(name);
     level.set(name, result);
     return result;
   };
   for (const t of tables) depth(t.name);
+  beside(tables, byName, level);
   return level;
+}
+
+/** Joins do not say which table comes first, so they do not decide the order of tables that have foreign keys. A table
+ * that has only joins goes next to one that it is joined to. In a database without foreign keys, the table with the
+ * most joins begins. */
+function beside(tables, byName, level) {
+  const near = new Map(tables.map((t) => [t.name, new Set()])), keyed = new Set();
+  for (const t of tables) for (const fk of t.foreign_keys) {
+    if (fk.table === t.name || !byName.has(fk.table)) continue;
+    if (fk.joined) { near.get(t.name).add(fk.table); near.get(fk.table).add(t.name); } else { keyed.add(t.name); keyed.add(fk.table); }
+  }
+  const left = new Set(tables.map((t) => t.name).filter((n) => !keyed.has(n) && near.get(n).size)), most = [...left].sort((a, b) => near.get(b).size - near.get(a).size);
+  let edge = [...keyed].filter((n) => near.get(n).size);
+  while (left.size) {
+    if (!edge.length) { const first = most.find((n) => left.has(n)); left.delete(first); level.set(first, 0); edge = [first]; }
+    const next = [];
+    for (const from of edge) for (const n of near.get(from)) if (left.delete(n)) { level.set(n, level.get(from) + 1); next.push(n); }
+    edge = next;
+  }
 }
 
 export function arrange(tables, shown, few = 4) {
@@ -40,6 +83,9 @@ export function arrange(tables, shown, few = 4) {
   const links = tables.flatMap((t) => t.foreign_keys.filter((fk) => byName.has(fk.table)).map((fk) => ({ t, fk })));
   const linked = new Set(links.flatMap(({ t, fk }) => (fk.table === t.name ? [] : [t.name, fk.table])));
   const level = levels(tables, byName);
+  // Among many tables, room for each join would make everything else too small to read. Those lines take the direct way.
+  const keyed = new Set(links.flatMap(({ t, fk }) => (fk.joined ? [] : [t.name, fk.table])));
+  const direct = ({ t, fk }) => fk.joined && tables.length > 40 && keyed.has(t.name) && keyed.has(fk.table);
 
   // -- columns
   const layers = [];
@@ -58,7 +104,7 @@ export function arrange(tables, shown, few = 4) {
 
   // -- lines, as a chain of columns from left to right
   const routes = [];
-  for (const { t, fk } of links) {
+  for (const { t, fk } of links.filter((l) => !direct(l))) {
     const a = columnOf.get(t.name), b = columnOf.get(fk.table);
     if (t.name === fk.table || a === b) continue;
     const parentFirst = b < a;

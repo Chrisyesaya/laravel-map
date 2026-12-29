@@ -25,6 +25,7 @@ Route::prefix('reports')->controller(ReportController::class)->group(function ()
     Route::get('branches', 'branches');
     Route::get('contacts', 'contacts');
     Route::get('shortages', 'shortages');
+    Route::get('partners', 'partners');
 });
 
 Route::post('owners', [OwnerController::class, 'store']);

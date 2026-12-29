@@ -10,7 +10,7 @@ projects, then five more, and then four. The first list below was completed by c
 - In a narrow panel of VS Code, the steps of a long API lay over the diagram and over *Show all tables*.
 - In a panel of 960 to 1100 pixels, the map took only a little more than half of the height.
 
-Found with a clinic of 35 APIs that are easy to misread (`test/clinic`), by comparing the map with the SQL and the answers
+Found with a clinic of 36 APIs that are easy to misread (`test/clinic`), by comparing the map with the SQL and the answers
 of Laravel 12 itself:
 
 - Global scopes were left out in silence when a relation was loaded with `with()` or `load()`, and when the address of an
@@ -204,6 +204,12 @@ Found in Koel, Monica, BookStack, Crater and Firefly III:
 
 ### Added
 
+- Joins of queries in the diagram, as dashed lines. The bar above it says what each kind of line means. Columns that a
+  foreign key puts together already have a line, so they get no second one.
+- A query that is put together in several places is shown as one, in the order of the code: the lines of an `if`, of
+  `when()`, of a scope and of other methods, each with its condition and its place. In plain SQL, what is only there in
+  some cases is marked.
+- Names of tables can be read when a large diagram is seen as a whole.
 - The extension and the page in Bahasa Indonesia, next to English. In VS Code: the globe above the lists, or the setting `laravelMap.language`. In a saved page: Language on the left. On the command line: `--lang id`. What `--json` and `--against` print stays in English.
 - Each step that asks the database shows its query, as it is written in the PHP. It is in `--json` too, as `code`.
 - An API begins with **Tables and columns**: what it reads, changes, deletes and answers with, table by table.
@@ -228,6 +234,8 @@ Found in Koel, Monica, BookStack, Crater and Firefly III:
 
 ### Changed
 
+- A dashed line used to mean a foreign key that may be empty. That is now only the open circle at its end.
+- `--json` has `built`, `joins` and `sqlParts` in steps. It is up to half as large again in projects that build queries in many places.
 - The same map of a very large project takes less time: in one comparison Invoice Ninja went from 334 to 205 seconds. Since then
   much more is followed, so that it now takes about 5 minutes. An earlier version had not finished after 14 minutes.
 - An API opens with its own steps. Middleware and the constructor of the controller, which are the same for nearly every

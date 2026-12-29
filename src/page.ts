@@ -10,16 +10,17 @@ const plain = (code: string): string => code.replace(/^import .*$/gm, "").replac
 /** Each step once, with numbers in place of its inner steps. In a large project most steps belong to helpers
  * that many APIs call, so that this is a small part of writing them all out. */
 function shared(result: Result): object {
-  const steps: object[] = [], byStep = new Map<Step, number>(), byText = new Map<string, number>();
+  const steps: object[] = [], parts: object[] = [], byPart = new Map<string, number>(), byStep = new Map<Step, number>(), byText = new Map<string, number>();
   const number = (step: Step): number => {
     const known = byStep.get(step);
     if (known !== undefined) return known;
-    const flat = { ...step, steps: step.steps?.map(number) }, text = JSON.stringify(flat), index = byText.get(text) ?? steps.push(flat) - 1;
+    const built = step.built?.map((p) => { const key = JSON.stringify(p), at = byPart.get(key) ?? parts.push(p) - 1; byPart.set(key, at); return at; });
+    const flat = { ...step, built, steps: step.steps?.map(number) }, text = JSON.stringify(flat), index = byText.get(text) ?? steps.push(flat) - 1;
     byText.set(text, index);
     byStep.set(step, index);
     return index;
   };
-  return { ...result, apis: result.apis.map((a) => ({ ...a, steps: a.steps.map(number) })), steps };
+  return { ...result, apis: result.apis.map((a) => ({ ...a, steps: a.steps.map(number) })), steps, parts };
 }
 
 export function page(result: Result, root: string | null, editor?: { nonce: string; open: unknown }, /** The language that the page begins with, "en" or "id". */ language = "en"): string {

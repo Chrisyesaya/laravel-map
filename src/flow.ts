@@ -22,8 +22,14 @@ export interface Step {
   /** More tables of the same query. */
   also?: { table: string; reads: string[]; writes: string[] }[];
   sql?: string;
+  /** Parts of the SQL that are only there in some cases, and those that always are, in order. */
+  sqlParts?: { text: string; sometimes?: true }[];
   /** The PHP that asks the database, as it is written. */
   code?: string;
+  /** The same query when it is put together in several places, in the order of the code. "when" says what a part depends on. */
+  built?: { code: string; when?: string[]; file: string; line: number }[];
+  /** Columns that a JOIN of this query puts next to each other: [table, column, table, column]. */
+  joins?: [string, string, string, string][];
   file: string;
   line: number;
   steps?: Step[];
@@ -100,7 +106,9 @@ class Pending extends Set<string> {
 }
 const NONE = new Map<string, Entry>();
 
-type Query = { is: "query"; table: string | null; model: Model | null; reads: Set<string>; notes: string[]; extra: Map<string, Set<string>>; with: string[]; names?: Map<string, string>; /** What was written, until all joins are known. */ later?: { part: "column" | "select" | "raw" | "rawSelect"; text: string }[]; named?: Map<string, Ref[]>; /** Results of the queries inside this one, by the name they got. */ results?: Map<string, Map<string, Ref[]>>; only?: string[]; relation?: Relation; pivotOf?: Model;
+/** A statement that adds to a query: its calls from the first to the last. */
+type Piece = { file: File; calls: Node[]; /** Conditions around it. */ when: string[]; /** It goes on after a scope of the model, whose own parts stand between. */ after?: Node };
+type Query = { is: "query"; pieces?: Piece[]; /** How many of these belong to scopes that every query of the model has. */ always?: number; joins?: [Ref, Ref][]; table: string | null; model: Model | null; reads: Set<string>; notes: string[]; extra: Map<string, Set<string>>; with: string[]; names?: Map<string, string>; /** What was written, until all joins are known. */ later?: ({ part: "join"; text: string; to: string } | { part: "column" | "select" | "raw" | "rawSelect"; text: string })[]; named?: Map<string, Ref[]>; /** Results of the queries inside this one, by the name they got. */ results?: Map<string, Map<string, Ref[]>>; only?: string[]; relation?: Relation; pivotOf?: Model;
   connection: string; /** The row whose relation this is. */ of?: Value & { is: "model" };
   /** It ran. */ done?: boolean; /** withCount() and the like ask for every column, so that get(["id"]) after it changes nothing. */ whole?: boolean; /** What the query in its FROM gives. Its own select() chooses from that. */ base?: Map<string, Ref[]>; chosen?: boolean; /** Queries that are put under this one. */ under?: Query[]; /** How many of the "later" the model itself asks for, in its scopes. */ start?: number; /** Tables that only a query inside this one uses. */ inner: Set<string>;
   /** Rule::exists(...) and Rule::unique(...), which ask when something is validated. */ rule?: { kind: string; column: string | null };
@@ -1406,7 +1414,7 @@ export class Tracer {
           if (!one.test && fixed?.length === 1 && first !== -1 && this.fixed(list[first].test, scope)) continue; // default
           scope.vars = new Map(before);
           scope.depth++;
-          const steps = this.inside(() => one.body && this.statement(one.body, scope));
+          const steps = this.inside(() => one.body && this.within(one.test ? `if ${source(node.test)} is ${source(one.test)}` : "otherwise", () => this.statement(one.body, scope)));
           scope.depth--;
           if (!ends(one.body)) ways.push(scope.vars);
           if (steps.length) this.at({ kind: "if", text: one.test ? `${source(node.test)} is ${source(one.test)}` : "otherwise", steps }, scope, one);
@@ -1424,7 +1432,7 @@ export class Tracer {
           this.into(node.value, item, scope);
           this.believe(node, scope);
           scope.depth++;
-          this.statement(node.body, scope);
+          this.within(`for each of ${source(node.source)}`, () => this.statement(node.body, scope));
           scope.depth--;
         });
         scope.vars = joined([before, scope.vars], before);
@@ -1433,7 +1441,7 @@ export class Tracer {
       }
       case "for": case "while": case "do": {
         const before = new Map(scope.vars);
-        const steps = this.inside(() => { [node.init, node.test, node.increment].flat().filter(Boolean).forEach((e: Node) => this.eval(e, scope)); scope.depth++; this.statement(node.body, scope); scope.depth--; });
+        const steps = this.inside(() => { [node.init, node.test, node.increment].flat().filter(Boolean).forEach((e: Node) => this.eval(e, scope)); scope.depth++; this.within(`while ${source([node.test].flat()[0])}`, () => this.statement(node.body, scope)); scope.depth--; });
         scope.vars = joined([before, scope.vars], before);
         if (steps.length) this.at({ kind: "loop", text: `while ${source([node.test].flat()[0])}`, steps }, scope, node);
         return;
@@ -1446,7 +1454,7 @@ export class Tracer {
           scope.vars = new Map(after);
           scope.depth++;
           if (handler.variable) scope.vars.set(text(handler.variable), either(handler.what.map((w: Node) => this.typed(scope.file, w) ?? OTHER)));
-          const steps = this.inside(() => this.statement(handler.body, scope));
+          const steps = this.inside(() => this.within("after an error", () => this.statement(handler.body, scope)));
           scope.depth--;
           if (!ends(handler.body)) ways.push(scope.vars);
           if (steps.length) this.at({ kind: "if", text: `${handler.what.map((w: Node) => short(text(w))).join(" or ")} is thrown`, steps }, scope, handler);
@@ -1539,6 +1547,64 @@ export class Tracer {
     return value;
   }
 
+  /** The conditions and loops around the code that is followed now, for the parts of a query that depend on them. */
+  private under: string[] = [];
+  private within<T>(condition: string, work: () => T): T { this.under.push(condition); try { return work(); } finally { this.under.pop(); } }
+
+  /** Remembers a call on a query, or one that begins it. */
+  private noted(query: Query, node: Node, scope: Scope): void {
+    if (!node?.loc?.source || scope.file.described) return;
+    const pieces = (query.pieces ??= []), owner = node.what?.what?.kind === "parenthesizedExpression" ? node.what.what.inner : node.what?.what;
+    if (pieces.some((p) => p.calls.includes(node))) return;
+    const before = owner && pieces.find((p) => p.calls.at(-1) === owner);
+    if (before && before === pieces.at(-1)) { before.calls.push(node); return; }
+    if (before) { pieces.push({ file: scope.file, calls: [node], when: [...this.under], after: owner }); return; }
+    const [from, to] = [node.loc.start.offset, node.loc.end.offset];
+    if (pieces.some((p) => p.file === scope.file && p.calls.some((c) => c.loc.start.offset <= from && c.loc.end.offset >= to))) return; // where(function ($q) { $q->... })
+    const piece: Piece = { file: scope.file, calls: [node], when: [...this.under] };
+    if (query.always && query.always === pieces.length) { pieces.unshift(piece); query.always = 0; } // Vet::query() stands before what Vet always asks for
+    else if (pieces.length < 40) pieces.push(piece);
+  }
+
+  /** The query as it was put together, when that happened in several places or depends on something. */
+  private built(query: Query, last: Node): Step["built"] {
+    const now = this.under, result: NonNullable<Step["built"]> = [];
+    for (const { file, calls, when, after } of query.pieces ?? []) {
+      let same = 0;
+      while (same < when.length && same < now.length && when[same] === now[same]) same++;
+      const around = when.slice(same);
+      let open: { code: string; when?: string[]; file: string; line: number } | null = null;
+      for (const [i, call] of calls.entries()) {
+        const name = text(call.what?.offset), owner = call.what?.what, whole = String(call.loc.source), start = i ? calls[i - 1] : owner;
+        if (call !== last && (READS.has(name) || WRITES.has(name)) && call.what?.kind === "propertylookup") break;
+        const code = i || after ? whole.slice(String(start.loc.source).length) : whole, [test] = /^(when|unless)$/.test(name) ? args(call) : [];
+        const own = test && !["closure", "arrowfunc"].includes(test.kind) ? `${name === "when" ? "if" : "unless"} ${source(test)}` : null;
+        if (own || !open) {
+          // Pet::query()->when(...): what stands before it on the same line always holds
+          let first = code;
+          if (own && !i && !after && owner?.loc?.source && owner.kind === "call") { result.push({ code: tidy(String(owner.loc.source)), ...(around.length ? { when: around } : {}), file: file.path, line: owner.loc.start.line }); first = whole.slice(String(owner.loc.source).length); }
+          const conditions = own ? [...around, own] : around;
+          result.push(open = { code: first, ...(conditions.length ? { when: conditions } : {}), file: file.path, line: (i || after ? start.loc.end : call.loc.start).line });
+          if (own) open = null;
+        } else open.code += code;
+      }
+    }
+    if (result.length < 2 && !result[0]?.when) return undefined;
+    return result.slice(0, 24).map((p) => { // the same parts come by in many APIs
+      const part = { ...p, code: this.masked(tidy(p.code.trim())), ...(p.when ? { when: p.when.map((w) => this.masked(w)) } : {}) }, key = JSON.stringify(part);
+      return PARTS.get(key) ?? (PARTS.size > 20_000 && PARTS.clear(), PARTS.set(key, part), part);
+    });
+  }
+
+  /** Gives the last step that uses a table what its query knows about itself. */
+  private complete(query: Query, node: Node | null, from = 0): void {
+    const at = this.steps.findIndex((s, i) => i >= from && s.table === query.table), step = this.steps[at === -1 ? this.steps.length - 1 : at];
+    if (!step?.table) return;
+    const built = node && this.built(query, node), joins = new Map((query.joins ?? []).map(([x, y]) => [`${x.table}.${x.column}=${y.table}.${y.column}`, [x.table, x.column, y.table, y.column] as [string, string, string, string]]));
+    if (built) step.built = built;
+    if (joins.size) step.joins = [...joins.values()];
+  }
+
   private branch(node: Node, scope: Scope): void {
     const verdict = this.verdict(node.test, scope);
     if (verdict !== null) { this.statement(verdict ? node.body : node.alternate, scope); this.over = ends(verdict ? node.body : node.alternate); return; }
@@ -1547,11 +1613,11 @@ export class Tracer {
     const before = scope.vars, ways: Map<string, Value>[] = [];
     scope.vars = new Map(before);
     this.narrow(node.test, true, scope);
-    const yes = this.inside(() => this.statement(node.body, scope));
+    const yes = this.inside(() => this.within(`if ${source(node.test)}`, () => this.statement(node.body, scope)));
     if (!ends(node.body)) ways.push(scope.vars);
     scope.vars = new Map(before);
     this.narrow(node.test, false, scope);
-    const no = node.alternate ? this.inside(() => this.statement(node.alternate, scope)) : [];
+    const no = node.alternate ? this.inside(() => this.within(`unless ${source(node.test)}`, () => this.statement(node.alternate, scope))) : [];
     if (!ends(node.alternate)) ways.push(scope.vars);
     scope.vars = joined(ways, before);
     if (skips(node.body)) this.narrow(node.test, false, scope);
@@ -1678,7 +1744,7 @@ export class Tracer {
       }
       case "closure": case "arrowfunc": return this.made(node, scope); // runs only when something calls it
       case "retif": {
-        const test = this.eval(node.test, scope), a = node.trueExpr ? this.where(node.test, true, node.trueExpr, scope) : test, b = this.where(node.test, false, node.falseExpr, scope);
+        const test = this.eval(node.test, scope), a = node.trueExpr ? this.within(`if ${source(node.test)}`, () => this.where(node.test, true, node.trueExpr, scope)) : test, b = this.within(`unless ${source(node.test)}`, () => this.where(node.test, false, node.falseExpr, scope));
         return either([a, b]);
       }
       case "bin": {
@@ -1699,7 +1765,7 @@ export class Tracer {
         for (const { arm, says } of arms) {
           if (sure ? arm !== sure : fixed && says && says.every((s: string[] | null) => s && !s.some((x) => fixed.includes(x)))) continue;
           if (!fixed) for (const c of arm.conds ?? []) this.eval(c, scope);
-          const steps = this.inside(() => results.push(node.cond.kind === "boolean" && node.cond.value && arm.conds?.length === 1 ? this.where(arm.conds[0], true, arm.body, scope) : this.eval(arm.body, scope)));
+          const steps = this.inside(() => results.push(this.within(!arm.conds ? "otherwise" : node.cond.kind === "boolean" ? `if ${arm.conds.map(source).join(" or ")}` : `if ${source(node.cond)} is ${arm.conds.map(source).join(" or ")}`, () => (node.cond.kind === "boolean" && node.cond.value && arm.conds?.length === 1 ? this.where(arm.conds[0], true, arm.body, scope) : this.eval(arm.body, scope)))));
           if (steps.length) this.at({ kind: "if", text: arm.conds ? `${source(node.cond)} is ${arm.conds.map(source).join(" or ")}` : "otherwise", steps }, scope, arm);
         }
         return either(results);
@@ -2489,6 +2555,7 @@ export class Tracer {
       this.stack.pop();
     }
     query.start = query.later?.length ?? 0;
+    query.always = query.pieces?.length;
     return query;
   }
 
@@ -2991,6 +3058,7 @@ export class Tracer {
       for (const [table, columns] of asked?.extra ?? []) query.extra.set(table, new Set([...(query.extra.get(table) ?? []), ...columns]));
       for (const table of asked?.inner ?? []) query.inner.add(table);
       query.with.push(...(asked?.with ?? []));
+      this.noted(query, node, scope);
       return Object.assign(query, { relation, pivotOf: model, of: owner });
     }
     const own = this.project.method(model.klass.name, name);
@@ -3182,6 +3250,7 @@ export class Tracer {
         const last = i === parts.length - 1 && columns ? columns.split(",") : inner.only ?? null;
         if (!done.has(prefix)) {
           this.relationRead(owner, relation, target, `Load ${prefix.slice(0, -1)} with it`, scope, node, [...(i === parts.length - 1 && columns ? columns.split(",") : []), ...inner.reads]);
+          this.complete(inner, null);
           for (const [table, more] of inner.extra) this.data("read", table, `Joined to ${target.table}`, more, [], scope, node);
         }
         done.add(prefix);
@@ -3194,6 +3263,12 @@ export class Tracer {
   }
 
   // -- queries ---------------------------------------------------------------
+  /** join("pets", "pets.id", "=", "visits.pet_id") and on("pets.id", "visits.pet_id"). */
+  private together(query: Query, given: Node[], scope: Scope): void {
+    if (given.length < 2 || this.callable(given[0], scope)) return;
+    const [left] = this.words(given[0], scope), how = given.length > 2 ? this.words(given[1], scope)[0] : "=", [right] = this.words(given[given.length > 2 ? 2 : 1], scope);
+    if (left && right && how === "=" && left.includes(".") && right.includes(".")) (query.later ??= []).push({ part: "join", text: left, to: right });
+  }
   private column(query: Query, written: string): void { (query.later ??= []).push({ part: "column", text: written }); }
 
   private settle(query: Query): void {
@@ -3204,7 +3279,17 @@ export class Tracer {
     const short = new Map([...(query.names ?? [])].map(([k, v]) => [v, k]));
     const from = [query.table, ...[...query.extra.keys()].filter((t) => !query.inner.has(t))].map((t) => `[${t}] ${short.has(t) ? `[${short.get(t)}]` : ""}`).join(", ");
     const other: string[] = [];
-    for (const { part, text: sql } of later) {
+    const behind = (written: string): Ref | null => { // "done.vet_id", where "done" is a query
+      const cut = written.lastIndexOf("."), refs = query.results?.get(written.slice(0, cut))?.get(written.slice(cut + 1)) ?? (query.names?.get(written.slice(0, cut)) === query.table ? query.base?.get(written.slice(cut + 1)) : undefined);
+      return refs ? (refs.length === 1 ? refs[0] : null) : this.place(query, written);
+    };
+    for (const one of later) {
+      const { part, text: sql } = one;
+      if (part === "join") {
+        const x = behind(sql), y = behind(one.to);
+        if (x && y) (query.joins ??= []).push([x, y]);
+        continue;
+      }
       if (part === "column") { other.push(sql); continue; }
       if (part === "select") {
         const [column, as] = sql.split(/\s+as\s+/i), ref = this.place(query, column), cut = column.lastIndexOf("."), before = cut > 0 ? query.names?.get(column.slice(0, cut)) : query.table;
@@ -3305,6 +3390,7 @@ export class Tracer {
       if (!query.extra.has(table)) { query.extra.set(table, new Set()); query.inner.add(table); }
       for (const c of columns) query.extra.get(table)!.add(c);
     }
+    if (inner.joins) query.joins = [...(query.joins ?? []), ...inner.joins];
     return [inner];
   }
 
@@ -3322,6 +3408,7 @@ export class Tracer {
 
   private query(query: Query, name: string, node: Node, scope: Scope): Value {
     const given = args(node), { model } = query;
+    this.noted(query, node, scope);
     if (query.rule) {
       if (name === "ignore" || name === "ignoreModel") { given.slice(0, 1).forEach((a) => this.eval(a, scope)); if (isString(given[1])) query.reads.add(given[1].value); return query; }
       if (name === "using") { this.closure(given[0], scope, [query]); return query; }
@@ -3415,6 +3502,7 @@ export class Tracer {
         if (shape) this.call1(shape, [inner]);
         this.settle(inner);
         this.relationRead(model!, r, t, `Count ${n}`, scope, node, [...inner.reads, ...(isString(given[1]) ? [given[1].value] : [])]);
+        this.complete(inner, null);
         this.more(inner, scope, node);
         if (isString(given[1]) && given[1].value !== "*") { // the sum itself is in each row
           const column = given[1].value, as = n.split(/\s+as\s+/i)[1] ?? snake(`${n.split(" ")[0]} ${name === "withAggregate" ? text(given[2]?.value) : name.slice(4).toLowerCase()} ${column}`);
@@ -3436,6 +3524,7 @@ export class Tracer {
           else if (end && /Relation$/.test(name)) { this.words(given[1], scope).forEach((c) => this.column(inner, c)); given.slice(2).forEach((a) => this.eval(a, scope)); }
           this.settle(inner);
           this.relationRead(owner, relation, target, `Only those with matching ${part}`, scope, node, [...inner.reads]);
+          this.complete(inner, null);
           this.more(inner, scope, node);
           owner = target;
         }
@@ -3487,6 +3576,7 @@ export class Tracer {
       for (const written of names) { const table = this.table(query, written); if (!query.extra.has(table)) query.extra.set(table, new Set()); query.inner.delete(table); }
       if (!names.length && !this.isRaw(given[0])) this.unsure("A join uses a table that is not written out", scope, node);
       for (const a of given.slice(1)) if (this.callable(a, scope)) this.closure(a, scope, [query]); else this.words(a, scope).filter((c) => /\w/.test(c) && !/^(inner|left|right|cross)$/.test(c)).forEach((c) => this.column(query, c));
+      this.together(query, given.slice(1), scope);
       return query;
     }
     if (name === "fromRaw" || (name === "from" && this.isRaw(given[0]))) { query.table = null; this.rawSource(query, given[0], scope, node); return query; }
@@ -3500,6 +3590,7 @@ export class Tracer {
             this.settle(sub);
             Object.assign(query, { table: sub.table, connection: sub.connection, names: new Map([...(sub.names ?? []), ...(query.names ?? []), ...(label ? [[label, sub.table] as const] : [])]), named: new Map(sub.named), base: new Map(sub.named), inner: new Set([...query.inner, ...sub.inner]) });
             for (const c of sub.reads) query.reads.add(c);
+            if (sub.joins) query.joins = [...(query.joins ?? []), ...sub.joins];
             for (const [k, v] of sub.extra) query.extra.set(k, new Set([...(query.extra.get(k) ?? []), ...v]));
             continue;
           }
@@ -3510,6 +3601,7 @@ export class Tracer {
         if (label && found.table) (query.results ??= new Map()).set(label, new Map(found.named));
       }
       for (const a of given.slice(2)) if (this.callable(a, scope)) this.closure(a, scope, [query]); else this.words(a, scope).filter((c) => /\w/.test(c)).forEach((c) => this.column(query, c));
+      if (/^\w*join/i.test(name)) this.together(query, given.slice(2), scope);
       return query;
     }
     if (name === "union" || name === "unionAll") { (query.under ??= []).push(...this.absorb(query, this.callable(given[0], scope) ?? this.eval(given[0], scope), scope, node)); return query; }
@@ -3523,9 +3615,10 @@ export class Tracer {
       return query;
     }
     if (RAW.has(name)) { this.raw(given[0], query, scope, node, name === "selectRaw"); if (name === "selectRaw") { const all = texts(this.eval(given[0], scope)); if (all.length && !all.some((v) => /(^|,|\.)\s*\*/.test(v))) query.only ??= []; } return query; }
+    if (name === "on" || name === "orOn") this.together(query, given, scope);
     if (FILTERS.test(name)) { this.filter(query, name, given, scope, node); return query; }
     if (READS.has(name)) return this.finishRead(query, name, given, node, scope);
-    if (WRITES.has(name)) return this.finishWrite(query, name, given, node, scope);
+    if (WRITES.has(name)) { const from = this.steps.length, made = this.finishWrite(query, name, given, node, scope); if (this.steps.length > from) this.complete(query, node, from); return made; }
     if (/^(or)?[wW]here[A-Z]/.test(name) && !/Morph|Attached|Relation|Belongs/.test(name)) { // whereEmail("a@b.c")
       const columns = name.replace(/^(or)?[wW]here/, "").split(/And(?=[A-Z])|Or(?=[A-Z])/).map(snake), known = query.table ? this.tables.at(query.table) : null;
       given.forEach((a) => this.eval(a, scope));
@@ -3629,7 +3722,9 @@ export class Tracer {
       for (const c of beside) query.reads.delete(c);
       this.data("read", query.relation.pivot, "See which ones belong together", [...query.relation.keys, ...beside, ...(query.extra.get(query.relation.pivot) ?? [])], [], scope, node);
     }
+    const from = this.steps.length;
     this.data("read", query.table, said(message, query.notes), query.reads, [], scope, node);
+    this.complete(query, node, from);
     for (const [table, columns] of query.extra) if (table !== query.relation?.pivot) this.data("read", table, query.inner.has(table) ? "Looked up inside this query" : `Joined to ${query.table}`, columns, [], scope, node);
     const loaded = new Loaded(query.relation);
     if (query.model) this.eager(query.model, query.with, loaded, scope, node, query.shaped);
@@ -3782,11 +3877,11 @@ export class Tracer {
       const held = this.callable(given[0], scope) ?? this.eval(given[0], scope), names = texts(held);
       if (this.isRaw(given[0])) { const query = fresh(null, null, connection); this.rawSource(query, given[0], scope, node); return query; }
       if (["function", "method", "query"].includes(held.is)) { const query = fresh(null, null, connection); this.query(query, "from", node, scope); return query; }
-      const all: Value[] = names.map((written) => { const query = fresh(null, null, connection); query.table = this.table(query, isString(given[1]) ? `${written} as ${given[1].value}` : written); return query; });
+      const all: Value[] = names.map((written) => { const query = fresh(null, null, connection); query.table = this.table(query, isString(given[1]) ? `${written} as ${given[1].value}` : written); this.noted(query, node, scope); return query; });
       if (!names.length || (held.is === "either" && held.options.some((o) => o.is === "other" || (o.is === "text" && o.value.includes(HOLE))))) all.push(fresh(null, null, connection));
       return either(all);
     }
-    if (name === "query") return fresh(null, null, connection);
+    if (name === "query") { const query = fresh(null, null, connection); this.noted(query, node, scope); return query; }
     if (["select", "selectOne", "insert", "update", "delete", "statement", "scalar", "unprepared", "cursor"].includes(name)) {
       const sql = this.eval(given[0], scope);
       given.slice(1).forEach((a) => this.eval(a, scope));
@@ -3823,8 +3918,11 @@ export class Tracer {
     const main = Math.max(0, tables.findIndex((t) => t.action !== "read")), [first] = parts.splice(main, 1);
     const kind = tables[main].action, others = parts.length;
     const verbs = { read: "Look up", create: "Add to", update: "Change", delete: "Delete from" };
-    this.at({ kind, text: `${verbs[kind]} ${first.table}${others ? `, together with ${others} more ${others === 1 ? "table" : "tables"}` : ""}`, ...first, also: parts, sql: all[0].replaceAll(HOLE, "…").replace(/^\n+|\s+$/g, "") }, scope, node);
-    for (const [x, y] of joins) if (x.column && y.column) this.join(x, y);
+    this.at({ kind, text: `${verbs[kind]} ${first.table}${others ? `, together with ${others} more ${others === 1 ? "table" : "tables"}` : ""}`, ...first, also: parts, sql: shownSql(all[0]) }, scope, node);
+    const step = this.steps.at(-1)!, ways = joins.filter(([x, y]) => x.column && y.column);
+    if (all.length > 1) { const marked = sometimes(step.sql!, this.masked(shownSql(all.reduce((x, y) => (y.length < x.length ? y : x))))); if (marked) step.sqlParts = marked; }
+    if (ways.length) step.joins = [...new Map(ways.map(([x, y]) => [`${x.table}.${x.column}=${y.table}.${y.column}`, [x.table, x.column, y.table, y.column] as [string, string, string, string]])).values()];
+    for (const [x, y] of ways) this.join(x, y);
     for (const table of everything) for (const column of this.tables.get(table)?.columns.keys() ?? []) fields.set(column, [{ table, column }]);
     return method === "select" || method === "selectOne" || method === "cursor" ? { is: "row", table: first.table, many: method !== "selectOne", only: null, fields } : method === "scalar" ? { is: "field", refs: [...fields.values()].flat() } : OTHER;
   }
@@ -4328,16 +4426,34 @@ const SOURCES = new WeakMap<object, string>();
 /** The code of a query with its line breaks, without the space that all lines after the first begin with. */
 function asked(node: Node): string {
   let known = ASKED.get(node);
-  if (known !== undefined) return known;
-  const lines = String(node.loc?.source ?? "").trim().replace(/;$/, "").split(/\r?\n/), rest = lines.slice(1).filter((l) => l.trim());
+  if (known === undefined) ASKED.set(node, known = tidy(String(node.loc?.source ?? "")));
+  return known;
+}
+/** SQL for the reader: without the space that the PHP around it gave to every line after the first. */
+function shownSql(sql: string): string {
+  const [first, ...rest] = sql.replaceAll(HOLE, "…").replace(/^\n+|\s+$/g, "").split(/\r?\n/), space = Math.min(...rest.filter((l) => l.trim()).map((l) => /^\s*/.exec(l)![0].length), 99);
+  return [first, ...rest.map((l) => l.slice(space))].join("\n");
+}
+/** The words of the long SQL that the short one does not have, which are there only in some cases. */
+function sometimes(long: string, short: string): Step["sqlParts"] | null {
+  const a = long.match(/\s+|[^\s]+/g) ?? [], b = short.match(/\s+|[^\s]+/g) ?? [];
+  if (long === short || a.length > 900 || b.length > 900) return null;
+  const width = b.length + 1, best = new Uint16Array((a.length + 1) * width);
+  for (let i = a.length - 1; i >= 0; i--) for (let j = b.length - 1; j >= 0; j--) best[i * width + j] = a[i] === b[j] ? best[(i + 1) * width + j + 1] + 1 : Math.max(best[(i + 1) * width + j], best[i * width + j + 1]);
+  const parts: NonNullable<Step["sqlParts"]> = [], add = (text: string, extra: boolean) => { const last = parts.at(-1); if (last && Boolean(last.sometimes) === extra) last.text += text; else parts.push(extra ? { text, sometimes: true } : { text }); };
+  for (let i = 0, j = 0; i < a.length; i++) if (j < b.length && a[i] === b[j] && best[i * width + j] === best[(i + 1) * width + j + 1] + 1) { add(a[i], false); j++; } else add(a[i], true);
+  return parts.some((p) => p.sometimes && p.text.trim()) ? parts : null;
+}
+function tidy(code: string): string {
+  const lines = code.trim().replace(/;$/, "").split(/\r?\n/), rest = lines.slice(1).filter((l) => l.trim());
   const space = Math.min(...rest.map((l) => /^\s*/.exec(l)![0].length), 99);
-  known = [lines[0], ...lines.slice(1).map((l) => (rest.length ? `${rest[0].trim().startsWith("->") ? "    " : ""}${l.slice(space)}` : l))].slice(0, 16).join("\n");
+  let known = [lines[0], ...lines.slice(1).map((l) => (rest.length ? `${rest[0].trim().startsWith("->") ? "    " : ""}${l.slice(space)}` : l))].slice(0, 16).join("\n");
   if (lines.length > 16) known += "\n…";
   if (known.length > 1200) known = `${known.slice(0, 1200)}…`;
-  ASKED.set(node, known);
   return known;
 }
 const ASKED = new WeakMap<Node, string>();
+const PARTS = new Map<string, NonNullable<Step["built"]>[number]>();
 function source(node: Node): string {
   if (!node) return "";
   let known = SOURCES.get(node);

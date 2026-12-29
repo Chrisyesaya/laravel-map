@@ -95,6 +95,10 @@ GET /api/reports/contacts
 GET /api/reports/shortages
   medicines R name stock supplier_id | S name
   suppliers R id name | S name
+GET /api/reports/partners
+  suppliers R email name | S name
+  owners    R branch_id email phone | S phone
+  branches  R id name
 POST /api/owners
   owners    R email | W branch_id email name | S branch_id created_at email id name updated_at
   branches  R id
