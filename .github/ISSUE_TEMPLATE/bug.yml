@@ -15,6 +15,14 @@ body:
     id: expected
     attributes:
       label: What the map shows, and what it should show
+      description: Write table_a, column_x instead of the real names. The shape of the query is enough.
+      value: |
+        Pattern: (join / when / scope / resource / raw SQL / other)
+        Table: table_a
+        Column: column_x
+        The map shows: (R / W / S / nothing)
+        It should show: (R / W / S / nothing)
+        Not certain is shown: (yes / no)
     validations: { required: true }
   - type: input
     id: version

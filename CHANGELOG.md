@@ -10,6 +10,18 @@ projects, then five more, and then four. The first list below was completed by c
 - In a narrow panel of VS Code, the steps of a long API lay over the diagram and over *Show all tables*.
 - In a panel of 960 to 1100 pixels, the map took only a little more than half of the height.
 
+Found with a clinic of 35 APIs that are easy to misread (`test/clinic`), by comparing the map with the SQL and the answers
+of Laravel 12 itself:
+
+- Global scopes were left out in silence when a relation was loaded with `with()` or `load()`, and when the address of an
+  API names the row.
+- `createMany($data['rows'] ?? [])` and the like, with rows that come from the request, now say *Not certain*.
+- The second half of a `union()`, `sum()`, `withSum()`, columns of joined tables in rows of a model, results of a query in
+  `FROM`, and texts and dates that are made from a column were missing under *In the answer*.
+- `get(['id'])` after `withCount()` sends every column, as Laravel does. A row that was just added sends only what it was
+  given.
+- Columns in `paginate(20, [...])` and `find(1, [...])`, values given to `whereRelation()`, and the key that `latestOfMany()` uses.
+
 Found in hi.events, Lychee, Coolify and Laravel.io:
 
 - Routes made with `$router`, `app('router')` or a parameter of that type. In hi.events 3 of 548 APIs were listed, without

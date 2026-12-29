@@ -155,6 +155,9 @@ Before you delete a table or a column, search the code for its name as well.
 
 Each of these runs with `npm test` or `npm run bench`, so you can check it.
 
+- An example with 35 APIs that are easy to misread, such as five joined tables, queries that are put together over several
+  methods, unions and scopes. The answers were written before the map was looked at, and Laravel 12 decided where the two
+  differed: [what it did](https://github.com/Chrisyesaya/laravel-map/blob/main/test/clinic/laravel.txt).
 - Over 800 small projects ask one question each, such as "which tables does a query inside `whereIn` read?". The
   expected answers were worked out from the PHP, not copied from the output.
 - The benchmark makes projects whose right answer is known, with a repository, a service, a job and five APIs for

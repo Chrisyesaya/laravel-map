@@ -228,7 +228,7 @@ function parse(sql: string): Sql {
         const label = cut === -1 && item.length > 1 && last && named(last) && before && !dot(before) && (before.kind !== "symbol") && !(before.kind === "word" && !named(before) && !is(before, "end", "null", "true", "false"));
         const refs = used(cut !== -1 ? item.slice(0, cut) : label ? item.slice(0, -1) : item);
         read(refs);
-        if (last && (named(last) || last.kind === "text" || SOFT.has(last.text.toLowerCase()))) fields.set(last.text.replace(/^'|'$/g, ""), refs);
+        if (last && (named(last) || last.kind === "text" || (last.kind === "word" && cut === item.length - 2) || SOFT.has(last.text.toLowerCase()))) fields.set(last.text.replace(/^'|'$/g, ""), refs);
       }
     }
     // SET a = ..., b = ...
