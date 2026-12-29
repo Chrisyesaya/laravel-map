@@ -9,6 +9,7 @@
   --bad: light-dark(#b3261e, #ff9d94); --bad-soft: light-dark(#fce8e6, #46201d);
   --warn: light-dark(#7a5300, #e9c46a); --warn-soft: light-dark(#fbf0d3, #3a2f12);
   --role-base: var(--line-strong); --role-core: var(--line-strong); --role-link: var(--line-strong); --role-leaf: var(--line-strong); --role-alone: var(--line-strong);
+  --sans: system-ui, "Segoe UI", Roboto, sans-serif;
   --mono: ui-monospace, "Cascadia Mono", "SF Mono", Menlo, Consolas, "DejaVu Sans Mono", monospace;
 }
 * { box-sizing: border-box; }
@@ -44,10 +45,9 @@ aside input[type="search"] { margin: 0 14px; font: inherit; color: inherit; back
 .item[aria-current] { background: var(--accent-soft); }
 .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--warn); flex: none; align-self: center; }
 .problems { padding: 8px 14px; border-top: 1px solid var(--line); font-size: 12.5px; max-height: 30%; overflow: auto; }
-.method { font: 650 10.5px/18px var(--mono); padding: 0 5px; border-radius: 4px; background: var(--sunken); color: var(--muted); flex: none; min-width: 48px; text-align: center; display: inline-block; vertical-align: 2px; }
-.method.post, .method.put, .method.patch { background: var(--write-soft); color: var(--write); }
-.method.get { background: var(--read-soft); color: var(--read); }
-.method.delete { background: var(--bad-soft); color: var(--bad); }
+.method { font: 700 11.5px/18px var(--mono); color: var(--muted); flex: none; min-width: 46px; display: inline-block; }
+.method.post, .method.put, .method.patch { color: var(--write); } .method.get { color: var(--read); } .method.delete { color: var(--bad); }
+h1 .method { font-size: 17px; min-width: 0; margin-right: 6px; }
 
 main { overflow: auto; padding: 18px 20px 48px; display: flex; flex-direction: column; gap: 16px; min-width: 0; }
 main > * { flex: none; }
@@ -55,53 +55,55 @@ main:focus { outline: none; }
 header { display: grid; gap: 4px; }
 .warn { position: sticky; top: -18px; z-index: 2; display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; background: var(--warn-soft); color: var(--warn); border-radius: 6px; padding: 6px 10px; }
 .warn button { border: 1px solid currentColor; border-radius: 6px; background: none; padding: 0 9px; }
-.here > .box { outline: 2px solid var(--tone); outline-offset: 2px; }
+.here > .box { outline: 2px solid var(--tone); outline-offset: -1px; }
 main > .inside { margin: 0; }
 /* deep down, the steps move less to the right, so that their text keeps its room */
-:is(.inside .inside .inside .inside) .inside { margin-left: -16px; }
-.table { font: 600 12px/18px var(--mono); border: 0; border-radius: 4px; padding: 0 6px; background: var(--accent-soft); color: var(--accent); }
+:is(.inside .inside .inside) .inside { margin-left: 0; padding-left: 8px; }
+.table { font: 600 12.5px/18px var(--mono); border: 0; padding: 0; background: none; color: var(--accent); }
 .table:hover { text-decoration: underline; }
 
-/* the flow: a line runs through the steps, boxes hang on it */
-.flow { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
-.step { position: relative; padding-left: 22px; --tone: var(--line-strong); --soft: var(--surface); }
-.step::before { content: ""; position: absolute; left: 5px; top: 0; bottom: -8px; width: 2px; background: var(--line); }
-.step:first-child::before { top: 14px; }
-.step:last-child::before { bottom: auto; height: 14px; }
-.step:first-child:last-child::before { display: none; }
-.step::after { content: ""; position: absolute; left: 0; top: 10px; width: 12px; height: 12px; border-radius: 50%; background: var(--tone); border: 2px solid var(--bg); }
-.box { background: var(--soft); border: 1px solid var(--line); border-left: 3px solid var(--tone); border-radius: 7px; padding: 5px 10px 6px; }
-.box:hover { border-color: var(--tone); }
-.line { display: flex; flex-wrap: wrap; gap: 0 8px; align-items: baseline; }
-.kind { font-weight: 650; font-size: 12px; color: var(--tone); flex: none; }
-.step:not([class*="is-"]) .kind { color: var(--muted); }
+/* the flow reads like the code it comes from: words on the left, what they stand for beside them, inner steps moved in along a thin line */
+.flow { display: grid; grid-template-columns: minmax(0, 1fr); }
+.step { --tone: var(--muted); min-width: 0; }
+.box { display: grid; grid-template-columns: 78px minmax(0, 1fr); gap: 0 10px; padding: 7px 8px 7px 0; border-top: 1px solid var(--line); }
+main > .flow > .step:first-child > .box { border-top: 0; }
+.box:hover { background: var(--surface); }
+.kind { font-weight: 600; color: var(--tone); }
+.what { min-width: 0; display: grid; gap: 4px; }
+.line { display: flex; flex-wrap: wrap; gap: 0 12px; align-items: baseline; }
 .text { flex: 1 1 150px; min-width: min-content; max-width: 100%; overflow-wrap: break-word; }
 .text.code { min-width: 0; overflow-wrap: anywhere; }
 .place { font: 11.5px var(--mono); color: var(--muted); text-decoration: none; overflow-wrap: anywhere; }
 .line .place { margin-left: auto; }
 .place:hover { color: var(--accent); text-decoration: underline; }
-.touch { display: flex; flex-wrap: wrap; gap: 3px 10px; align-items: baseline; margin-top: 3px; }
-.cols { font: 12px/18px var(--mono); overflow-wrap: anywhere; }
-.cols b { font: 600 11.5px system-ui, sans-serif; }
+.query { margin: 0; font: 12px/1.55 var(--mono); color: var(--ink); white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 4; max-height: 340px; overflow: auto; }
+.arrow { white-space: nowrap; }
+.touch { display: flex; flex-wrap: wrap; gap: 0 12px; align-items: baseline; }
+.cols { font: 12px/18px var(--mono); overflow-wrap: anywhere; color: var(--muted); }
+.cols b { font: 600 12px var(--sans); }
 .cols.read b { color: var(--read); } .cols.write b { color: var(--write); }
-.sql summary { color: var(--muted); font-size: 12px; cursor: pointer; }
-.sql pre { margin: 4px 0 2px; padding: 8px 10px; background: var(--sunken); border-radius: 6px; overflow: auto; max-height: 340px; font: 12px/1.5 var(--mono); }
+.sql summary { color: var(--muted); cursor: pointer; }
 .is-read { --tone: var(--read); } .is-write { --tone: var(--write); } .is-delete, .is-stop { --tone: var(--bad); } .is-answer { --tone: var(--sent); }
-.is-if, .is-loop, .is-transaction, .is-later { --tone: var(--muted); }
-.is-unsure { --tone: var(--warn); --soft: var(--warn-soft); }
-.is-if::after { border-radius: 2px; rotate: 45deg; }
-.is-loop::after { background: var(--bg); border-color: var(--tone); }
-.inside { margin: 6px 0 2px 14px; }
-.inside > summary { color: var(--muted); font-size: 12px; cursor: pointer; padding-bottom: 4px; }
-.inside .step::after { border-color: var(--bg); }
-.is-transaction > .inside { border: 1px dashed var(--line-strong); border-radius: 8px; padding: 6px 10px 10px; margin-left: 0; }
+.is-unsure { --tone: var(--warn); } .is-unsure > .box { background: var(--warn-soft); padding-left: 8px; }
+.inside { margin-left: 8px; padding-left: 14px; border-left: 1px solid var(--line-strong); }
+.inside > summary { color: var(--muted); cursor: pointer; padding: 3px 0; }
+.is-transaction > .inside { border-left-width: 3px; }
+
+/* what the API uses, table by table */
+.ledger > summary { cursor: pointer; } .ledger > summary h2 { display: inline; }
+.entry { display: grid; grid-template-columns: minmax(90px, 26%) minmax(0, 1fr); gap: 2px 14px; padding: 7px 0; border-bottom: 1px solid var(--line); }
+.entry:last-child { border-bottom: 0; }
+.entry .table { text-align: left; align-self: start; overflow-wrap: anywhere; }
+.entry dl { margin: 0; display: grid; grid-template-columns: 86px minmax(0, 1fr); gap: 1px 10px; }
+.entry dt { font-weight: 600; } .entry dd { margin: 0; overflow-wrap: anywhere; }
+.entry .read { color: var(--read); } .entry .write { color: var(--write); } .entry .sent { color: var(--sent); } .entry .delete { color: var(--bad); }
 
 .chips { display: flex; flex-wrap: wrap; gap: 5px; }
-.chips button { border: 1px solid var(--line); background: var(--surface); border-radius: 999px; padding: 2px 10px; }
+.chips button { border: 1px solid var(--line); background: var(--surface); border-radius: 3px; padding: 1px 8px; }
 .chips [aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
 main section { display: grid; gap: 6px; }
-.uses { display: grid; gap: 4px; }
-.uses li { background: var(--surface); border: 1px solid var(--line); border-radius: 7px; padding: 5px 9px; display: grid; gap: 1px; font-size: 12.5px; overflow-wrap: anywhere; }
+.uses { display: grid; }
+.uses li { border-top: 1px solid var(--line); padding: 6px 0; display: grid; gap: 1px; overflow-wrap: anywhere; } .uses li > .muted { font: 12px/18px var(--mono); padding-left: 54px; }
 .api { border: 0; background: none; padding: 0; text-align: left; display: flex; gap: 8px; align-items: baseline; }
 .api:hover .code { text-decoration: underline; }
 
@@ -110,30 +112,27 @@ main section { display: grid; gap: 6px; }
 .bar button { border: 1px solid var(--line-strong); border-radius: 6px; background: var(--surface); padding: 2px 10px; }
 .legend { display: flex; gap: 12px; flex: 1; }
 .legend li { display: flex; gap: 5px; align-items: center; }
-.mark { font: 700 11px/17px var(--mono); width: 17px; text-align: center; border-radius: 4px; }
-.mark.read { background: var(--read-soft); color: var(--read); } .mark.write { background: var(--write-soft); color: var(--write); } .mark.sent { background: var(--sent-soft); color: var(--sent); }
+.mark { font: 700 12px/17px var(--mono); font-style: normal; }
+.mark.read { color: var(--read); } .mark.write { color: var(--write); } .mark.sent { color: var(--sent); }
 .check { display: flex; gap: 6px; align-items: center; }
 .stage { flex: 1; min-height: 0; overflow: hidden; }
 .canvas { width: 100%; height: 100%; display: block; cursor: grab; touch-action: none; background: var(--bg); }
 .canvas.moving { cursor: grabbing; }
-.dots { fill: var(--line-strong); opacity: .35; }
 .node { cursor: pointer; }
 .node .shade { fill: transparent; }
 .node .body { fill: var(--surface); stroke: var(--line-strong); }
 .node .head { fill: var(--sunken); stroke: var(--line-strong); }
-.node.touched .head { fill: var(--accent-soft); stroke: var(--accent); } .node.touched .body { stroke: var(--accent); }
+.node.touched .head, .node.touched .body { stroke: var(--muted); } .node.touched .title { fill: var(--accent); }
 .node text { font-family: var(--mono); font-size: 13.5px; fill: var(--ink); }
 .node .title { font-weight: 650; font-size: 14px; }
 .node .count, .node .type { font-size: 11.5px; fill: var(--muted); }
 .node .optional { fill: var(--muted); }
 .node .pk, .node .fk { font-weight: 700; font-size: 10px; fill: var(--muted); }
 .node .plain { opacity: .5; }
-.node .pill { stroke: none; }
-.pill.R { fill: var(--read-soft); } .pill.W { fill: var(--write-soft); } .pill.S { fill: var(--sent-soft); }
-.node .letter { font-size: 11px; font-weight: 700; }
+.node .letter { font-size: 12.5px; font-weight: 700; }
 .node .letter.R { fill: var(--read); } .node .letter.W { fill: var(--write); } .node .letter.S { fill: var(--sent); }
 .node .lit { fill: none; }
-.far .node text, .far .node .pill { display: none; } .far .node .title { display: inline; font-size: var(--far); }
+.far .node text { display: none; } .far .node .title { display: inline; font-size: var(--far); }
 .node:focus { outline: none; } .node:focus-visible .body { stroke: var(--accent); stroke-width: 2.5; }
 .edge path, .edge circle { fill: none; stroke: var(--line-strong); stroke-width: 1.5; }
 .edge .hit { stroke: transparent; stroke-width: 12; }
@@ -150,13 +149,15 @@ main section { display: grid; gap: 6px; }
   html, body { height: auto; } body { display: block; }
   .list { max-height: 34vh; } .stage { height: 60vh; flex: none; }
   body:not(.editor) main { overflow: visible; } .warn { top: 0; } .text { min-width: 0; overflow-wrap: anywhere; }
-  .inside .inside { margin-left: -14px; }
+  .box { grid-template-columns: minmax(0, 1fr); }
 }
+
+@media (max-width: 560px) { .entry { grid-template-columns: minmax(0, 1fr); } }
 
 /* inside VS Code: its colours and fonts, without the list, one above the other when the space is narrow */
 body.editor {
   --bg: var(--vscode-editor-background); --surface: var(--vscode-editorWidget-background, var(--vscode-editor-background)); --ink: var(--vscode-editor-foreground); --muted: var(--vscode-descriptionForeground);
-  --line: var(--vscode-panel-border, light-dark(#dde2e9, #2c333d)); --mono: var(--vscode-editor-font-family, monospace);
+  --line: var(--vscode-panel-border, light-dark(#dde2e9, #2c333d)); --mono: var(--vscode-editor-font-family, monospace); --sans: var(--vscode-font-family);
   color-scheme: light; padding: 0; font-size: var(--vscode-font-size); font-family: var(--vscode-font-family); grid-template: minmax(0, 1fr) / minmax(0, 1fr) minmax(0, 1fr);
 }
 body.editor.vscode-dark, body.editor.vscode-high-contrast:not(.vscode-high-contrast-light) { color-scheme: dark; }

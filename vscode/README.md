@@ -6,6 +6,7 @@ reads, changes and sends.
 Open the folder of a Laravel project and click the **Laravel Map** icon in the activity bar.
 
 - **APIs** and **Tables** in the side bar: click one to open its map next to your code.
+- **An API** begins with its tables and columns. Below them stand its steps, each with its query as it is written in the PHP.
 - **In the map**: click a file name to go to that line. Point at a step to see its columns in the diagram.
   Click a table to see every API that uses it.
 - **The diagram button** above the lists shows all tables and how they belong together, over the whole editor.

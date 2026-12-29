@@ -53,10 +53,8 @@ export function createDiagram(all, options = {}) {
   const inset = { left: 30, right: 30, top: 26, bottom: 64 };
 
   const edges = s("g"), nodes = s("g"), world = s("g", null, edges, nodes);
-  const dots = s("pattern", { id: "dots", width: 22, height: 22, patternUnits: "userSpaceOnUse" }, s("circle", { class: "dots", cx: 1.5, cy: 1.5, r: 1.1 }));
   const canvas = s("svg", { class: "canvas", tabindex: "0", role: "application",
-    "aria-label": "Relationship diagram. Arrow keys move, plus and minus zoom, 0 fits everything. Tab goes through the tables." },
-  s("defs", null, dots), s("rect", { width: "100%", height: "100%", fill: "url(#dots)" }), world);
+    "aria-label": "Relationship diagram. Arrow keys move, plus and minus zoom, 0 fits everything. Tab goes through the tables." }, world);
 
   const shown = (t) => (mode === "all" ? t.columns : mode === "keys" ? t.columns.filter((c) => c.primary || c.references.length || c.unique) : []);
   const visible = (name) => tables.some((t) => t.name === name);
@@ -68,7 +66,6 @@ export function createDiagram(all, options = {}) {
     world.setAttribute("transform", `translate(${view.x} ${view.y}) scale(${view.k})`);
     // From far away only the names of the tables can be read, so they use the space.
     world.classList.toggle("far", view.k < FAR);
-    dots.setAttribute("patternTransform", `translate(${view.x} ${view.y}) scale(${Math.max(0.55, view.k)})`);
     for (const f of watchers) f();
   }
   const room = () => {
@@ -174,11 +171,11 @@ export function createDiagram(all, options = {}) {
       transform: `translate(${p.x} ${p.y})`, tabindex: "0", role: "button", "aria-pressed": String(selected === t.name),
       "aria-label": `${t.name}, ${plural(t.columns.length, "column")}, ${plural(t.foreign_keys.length, "reference")}`,
       onkeydown: (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); e.stopPropagation(); select(t.name); } } },
-    s("rect", { class: "shade", x: 0, y: 2, width: WIDTH, height: tall, rx: 8 }),
-    s("rect", { class: "body", width: WIDTH, height: tall, rx: 8 }),
+    s("rect", { class: "shade", x: 0, y: 2, width: WIDTH, height: tall, rx: 3 }),
+    s("rect", { class: "body", width: WIDTH, height: tall, rx: 3 }),
     s("path", { class: "head", d: columns.length
-      ? `M0 ${HEAD}V8a8 8 0 0 1 8 -8H${WIDTH - 8}a8 8 0 0 1 8 8V${HEAD}z`
-      : `M0 8a8 8 0 0 1 8 -8H${WIDTH - 8}a8 8 0 0 1 8 8V${HEAD - 8}a8 8 0 0 1 -8 8H8a8 8 0 0 1 -8 -8z` }),
+      ? `M0 ${HEAD}V3a3 3 0 0 1 3 -3H${WIDTH - 3}a3 3 0 0 1 3 3V${HEAD}z`
+      : `M0 3a3 3 0 0 1 3 -3H${WIDTH - 3}a3 3 0 0 1 3 3V${HEAD - 3}a3 3 0 0 1 -3 3H3a3 3 0 0 1 -3 -3z` }),
     s("text", { class: "title", x: 12, y: 24, "--far": `${Math.min(26, (WIDTH - 20) / (t.name.length * 0.62)).toFixed(1)}px` }, clip(t.name, 27)),
     s("text", { class: "count", x: WIDTH - 10, y: 23, "text-anchor": "end" }, String(t.columns.length)),
     columns.map((c, i) => {
@@ -187,7 +184,7 @@ export function createDiagram(all, options = {}) {
         (c.primary || c.references.length > 0) && s("text", { class: c.primary ? "pk" : "fk", x: 9, y: y - 0.5 }, c.primary ? "PK" : "FK"),
         s("text", { class: marked ? "" : "plain", x: 32, y }, label, s("title", null, `${c.name} ${type}`)),
         marked
-          ? [...marked].map((letter, n) => { const x = WIDTH - 10 - (marked.length - n) * 20; return [s("rect", { class: `pill ${letter}`, x, y: top + 3, width: 18, height: 18, rx: 4 }), s("text", { class: `letter ${letter}`, x: x + 9, y: y - 0.5, "text-anchor": "middle" }, letter)]; })
+          ? [...marked].map((letter) => { return s("text", { class: `letter ${letter}`, x: WIDTH - 54 + "RWS".indexOf(letter) * 20, y, "text-anchor": "middle" }, letter); }) // each letter has its own place, so that they can be read downwards
           : s("text", { class: "type plain", x: WIDTH - 10, y, "text-anchor": "end" }, short, s("title", null, `${c.name} ${type}`))];
     }), s("title", null, t.name));
   }

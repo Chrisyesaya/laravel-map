@@ -100,3 +100,10 @@ test("what middleware does to a table that the API uses too stands beside it", (
   const users = apis.map((a) => a.tables.find((t) => t.name === "users"));
   assert.deepEqual(users.map((t) => [t?.middleware, t?.write, t?.before]), [[true, ["name"], undefined], [false, [], { read: ["id"], write: ["name"] }]]);
 });
+
+test("a step that asks the database has its query as it is written", () => {
+  const code = (body: string) => flat(api(body).steps).filter((s) => s.table).map((s) => s.code);
+  assert.deepEqual(code("return Post::where('title', 'x')\n        ->with('comments')\n        ->get();").slice(0, 1), ["Post::where('title', 'x')\n    ->with('comments')\n    ->get()"]);
+  assert.deepEqual(code("Post::create(['title' => 1]); return 1;"), ["Post::create(['title' => 1])"]);
+  assert.ok(!JSON.stringify(code("Post::where(['title' => 'x', 'password' => 'hunter2hunter2'])->get(); return 1;")).includes("hunter2"), "a secret in the code is hidden");
+});
