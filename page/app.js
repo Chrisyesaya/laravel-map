@@ -187,7 +187,7 @@ function apiView(api) {
   return [
     h("header", null, h("h1", null, method(api.method), " ", h("span", { class: "code" }, breaking(api.uri))),
       h("p", { class: "muted" }, breaking(api.handler), spoken() === "id" ? " di " : " in ", place(api), api.middleware.length > 0 && h("span", { title: api.middleware.join("\n") }, say(`, after ${api.middleware.map(short).join(", ")}`))),
-!changed.length && h("p", null, say(addsUnnamed(api.steps) ? "Adds to a table that the project does not name." : "Changes nothing."))),
+!changed.length && h("p", null, addsUnnamed(api.steps) ? say("Adds to a table that the project does not name.") : api.state === "complete" ? say("Changes nothing.") : say("No change was found, but not everything here is certain."))),
     api.unsure > 0 && doubtBar(api, flow),
     ledger(api),
     h("h2", null, say("Steps")),

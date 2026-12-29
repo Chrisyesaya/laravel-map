@@ -8,7 +8,7 @@ const EXACT = {
   Calls: "Panggil", Job: "Job", Event: "Event", Observer: "Observer", Message: "Pesan", "Other service": "Layanan lain", Stop: "Berhenti", Answer: "Jawab", Leave: "Keluar", "Not certain": "Belum pasti", Note: "Catatan",
   "Tables and columns": "Tabel dan kolom", Steps: "Langkah", Reads: "Dibaca", Changes: "Diubah", "Answers with": "Dikirim", Deletes: "Dihapus", rows: "baris", "rows, without naming a column": "baris, tanpa menyebut kolom",
   reads: "baca", changes: "ubah", read: "dibaca", changed: "diubah", "in the answer": "dikirim", then: "maka", "inside the transaction": "di dalam transaksi", "each time": "tiap putaran",
-  "Changes nothing.": "Tidak mengubah apa pun.", "Adds to a table that the project does not name.": "Menambah ke tabel yang tidak disebut di proyek.",
+  "Changes nothing.": "Tidak mengubah apa pun.", "No change was found, but not everything here is certain.": "Tidak ditemukan perubahan, tapi tidak semua bagian di sini pasti.", "Adds to a table that the project does not name.": "Menambah ke tabel yang tidak disebut di proyek.",
   "Nothing was found in the method itself.": "Tidak ada yang ditemukan di method-nya sendiri.", "Nothing was found in this API.": "Tidak ada yang ditemukan di API ini.",
   "No API was found.": "Tidak ada API yang ditemukan.", "No table was found in this project.": "Tidak ada tabel yang ditemukan di proyek ini.", "This API uses no table that is known.": "API ini tidak memakai tabel yang dikenal.",
   "Show all tables": "Tampilkan semua tabel", "Show all columns": "Tampilkan semua kolom", Fit: "Paskan", "Full screen": "Layar penuh", "Exit full screen": "Keluar dari layar penuh", "← Back": "← Kembali",

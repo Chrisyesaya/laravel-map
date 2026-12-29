@@ -191,23 +191,23 @@ No API of these projects failed. In `--json` this is `state`: `complete`, `uncer
 
   | project | commit | APIs | complete | not certain | cut | no method | seconds |
   |---|---|---|---|---|---|---|---|
-  | [Akaunting](https://github.com/akaunting/akaunting) | `3ca1add` | 582 | 41 | 460 | 0 | 81 | 12 |
-  | [BookStack](https://github.com/BookStackApp/BookStack) | `173fd86` | 347 | 64 | 283 | 0 | 0 | 5 |
-  | [Coolify](https://github.com/coollabsio/coolify) | `a7ead9e` | 646 | 123 | 488 | 35 | 0 | 115 |
-  | [Crater](https://github.com/crater-invoice/crater) | `05d5ce2` | 244 | 186 | 40 | 0 | 18 | 3 |
-  | [Firefly III](https://github.com/firefly-iii/firefly-iii) | `0c0fd18` | 646 | 394 | 210 | 36 | 6 | 34 |
-  | [hi.events](https://github.com/HiEventsDev/hi.events) | `dd22846` | 548 | 266 | 282 | 0 | 0 | 26 |
-  | [Invoice Ninja](https://github.com/invoiceninja/invoiceninja) | `40a67c4` | 671 | 93 | 401 | 175 | 2 | 300 |
-  | [Koel](https://github.com/koel/koel) | `4f8753e` | 307 | 53 | 229 | 0 | 25 | 4 |
+  | [Akaunting](https://github.com/akaunting/akaunting) | `3ca1add` | 582 | 35 | 466 | 0 | 81 | 15 |
+  | [BookStack](https://github.com/BookStackApp/BookStack) | `173fd86` | 347 | 52 | 295 | 0 | 0 | 6 |
+  | [Coolify](https://github.com/coollabsio/coolify) | `a7ead9e` | 646 | 123 | 486 | 37 | 0 | 147 |
+  | [Crater](https://github.com/crater-invoice/crater) | `05d5ce2` | 244 | 171 | 55 | 0 | 18 | 4 |
+  | [Firefly III](https://github.com/firefly-iii/firefly-iii) | `0c0fd18` | 646 | 395 | 209 | 36 | 6 | 40 |
+  | [hi.events](https://github.com/HiEventsDev/hi.events) | `dd22846` | 548 | 250 | 298 | 0 | 0 | 34 |
+  | [Invoice Ninja](https://github.com/invoiceninja/invoiceninja) | `40a67c4` | 671 | 92 | 402 | 175 | 2 | 407 |
+  | [Koel](https://github.com/koel/koel) | `4f8753e` | 307 | 53 | 229 | 0 | 25 | 5 |
   | [Laravel.io](https://github.com/laravelio/laravel.io) | `b9f773b` | 67 | 52 | 15 | 0 | 0 | 1 |
-  | [Lychee](https://github.com/LycheeOrg/Lychee) | `0ce4e9e` | 439 | 141 | 298 | 0 | 0 | 8 |
-  | [Monica](https://github.com/monicahq/monica) | `62f5d4c` | 1179 | 664 | 510 | 5 | 0 | 17 |
-  | [Pixelfed](https://github.com/pixelfed/pixelfed) | `b8ed3fe` | 1308 | 588 | 712 | 8 | 0 | 35 |
-  | [Snipe-IT](https://github.com/grokability/snipe-it) | `4e27cce` | 763 | 203 | 550 | 1 | 9 | 28 |
-  | [Solidtime](https://github.com/solidtime-io/solidtime) | `b4ee40a` | 116 | 97 | 19 | 0 | 0 | 2 |
+  | [Lychee](https://github.com/LycheeOrg/Lychee) | `0ce4e9e` | 439 | 141 | 298 | 0 | 0 | 10 |
+  | [Monica](https://github.com/monicahq/monica) | `62f5d4c` | 1179 | 664 | 510 | 5 | 0 | 21 |
+  | [Pixelfed](https://github.com/pixelfed/pixelfed) | `b8ed3fe` | 1308 | 587 | 712 | 9 | 0 | 54 |
+  | [Snipe-IT](https://github.com/grokability/snipe-it) | `4e27cce` | 763 | 174 | 579 | 1 | 9 | 45 |
+  | [Solidtime](https://github.com/solidtime-io/solidtime) | `b4ee40a` | 116 | 96 | 20 | 0 | 0 | 2 |
 
   Measured on two cores of an Intel Xeon. Invoice Ninja needs about 4 GB of memory, Pixelfed and
-  Coolify up to 1.4 GB, Firefly III up to 0.9 GB, and the others at most 0.7 GB. Most of
+  Coolify up to 1.5 GB, Firefly III up to 1 GB, and the others at most 0.7 GB. Most of
   what is not certain has its answer outside the project: relations that can lead to any table, and methods that a model
   gets from a package.
 
