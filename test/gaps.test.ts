@@ -96,6 +96,11 @@ test("columns that reach the answer in a less common way", () => {
   for (const [body, sent, files] of cases) assert.equal(run(body, files).list("sent"), sent, body);
 });
 
+test("the keys of a list are kept once, however often it is joined", () => {
+  const { list } = run(`$r = []; foreach (Post::all() as $p) { ${"if ($p->views) { $r[$p->title] = 1; } else { $r[$p->status] = 2; } ".repeat(40)} } return $r;`); // twice as many after each condition would not end
+  assert.equal(list("sent"), "posts status title");
+});
+
 test("an address that names a column reaches a binding of the model itself", () => {
   const { apis: [api] } = project({ "routes/api.php": "Route::get('/x/{post:title}', fn (\\App\\Models\\Post $post) => 1);", "app/Models/Post.php": "class Post extends \\Illuminate\\Database\\Eloquent\\Model { public function resolveRouteBinding($value, $field = null) { return $this->where($field ?? $this->getRouteKeyName(), $value)->firstOrFail(); } }" });
   assert.ok(api.tables[0].read.includes("title"));

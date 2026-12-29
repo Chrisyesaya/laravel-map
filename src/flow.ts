@@ -1817,7 +1817,7 @@ export class Tracer {
           else if (item.key) { if (item.key.kind !== "number") complete = false; any.push(value); }
           else { list.push(value); any.push(value); }
         }
-        return { is: "array", keys: complete || keys.length ? keys : null, items, list, each: any.length ? either(any) : undefined, open: !complete, ...(labels.length ? { labels } : {}) };
+        return { is: "array", keys: complete || keys.length ? keys : null, items, list, each: any.length ? either(any) : undefined, open: !complete, ...(labels.length ? { labels: refsOf({ is: "field", refs: labels }) } : {}) };
       }
       case "variadic": return this.eval(node.what, scope);
       case "exit": { this.at({ kind: "stop", text: "Stop here" }, scope, node); return OTHER;
@@ -2063,7 +2063,7 @@ export class Tracer {
         return;
       }
       const from = left.offset && !keys.length ? refsOf(this.eval(left.offset, scope)) : [];
-      if (from.length) list.labels = [...(list.labels ?? []), ...from];
+      if (from.length) list.labels = refsOf({ is: "field", refs: [...(list.labels ?? []), ...from] });
       if (keys.length) for (const k of keys) { (list.keys ??= []).push(k); list.items.set(k, list.items.has(k) ? either([list.items.get(k)!, value]) : value); }
       else { if (left.offset) list.open = true; else list.list?.push(value); list.each = either([...(list.each ? [list.each] : []), value]); }
     } else if (left.kind === "list" || left.kind === "array") {
@@ -2384,14 +2384,16 @@ export class Tracer {
     return inner.returned;
   }
 
+  private settings = new Map<string, ReturnType<Project["value"]>>();
   /** config("app.table"), when the file in config/ has it written out. What comes from env() is not known. */
   private setting(name: Node, usual: Value | undefined, scope: Scope): Value {
     if (!isString(name)) return OTHER;
-    const found = this.project.value(scope.file, { kind: "call", what: { kind: "name", name: "config", resolution: "uqn" }, arguments: [name] }, new Map(), null);
+    let found = this.settings.get(name.value);
+    if (found === undefined) this.settings.set(name.value, found = this.project.value(scope.file, { kind: "call", what: { kind: "name", name: "config", resolution: "uqn" }, arguments: [name] }, new Map(), null));
     if (!found) return OTHER;
     if (found.node.kind === "nullkeyword") return usual ?? OTHER;
     if (/\benv\(\s*["'][^"']*["']\s*,\s*$/.test(found.file.source.slice(0, found.node.loc?.start.offset ?? 0).slice(-120))) return OTHER; // only used when .env says nothing, and this tool does not read that
-    return isString(found.node) || found.node.kind === "array" ? this.eval(found.node, new Scope(found.file, null, null)) : OTHER;
+    return isString(found.node) || (found.node.kind === "array" && found.node.items.length <= 20 && (found.node.loc?.source ?? "").length < 600) ? this.eval(found.node, new Scope(found.file, null, null)) : OTHER;
   }
 
   private closure(node: Node, scope: Scope, given: Value[]): Value {
@@ -4539,7 +4541,7 @@ function both(a: Value & { is: "array" }, b: Value & { is: "array" }): Value {
   const items = new Map(a.items), list = Array.from({ length: Math.max(a.list?.length ?? 0, b.list?.length ?? 0) }, (_, i) => either([a.list?.[i], b.list?.[i]].filter((v) => v !== undefined)));
   for (const [k, v] of b.items) items.set(k, items.has(k) ? either([items.get(k)!, v]) : v);
   const each = [a.each, b.each].filter((v) => v !== undefined);
-  return { is: "array", keys: a.keys || b.keys ? [...new Set([...(a.keys ?? []), ...(b.keys ?? [])])] : null, items, list, each: each.length ? either(each) : undefined, open: Boolean(a.open || b.open || ((!a.keys || !b.keys) && !(a.page && b.page))), ...(a.labels || b.labels ? { labels: [...(a.labels ?? []), ...(b.labels ?? [])] } : {}), ...(a.page || b.page ? { page: [...new Set([...(a.page ?? []), ...(b.page ?? [])])] } : {}) };
+  return { is: "array", keys: a.keys || b.keys ? [...new Set([...(a.keys ?? []), ...(b.keys ?? [])])] : null, items, list, each: each.length ? either(each) : undefined, open: Boolean(a.open || b.open || ((!a.keys || !b.keys) && !(a.page && b.page))), ...(a.labels || b.labels ? { labels: refsOf({ is: "field", refs: [...(a.labels ?? []), ...(b.labels ?? [])] }) } : {}), ...(a.page || b.page ? { page: [...new Set([...(a.page ?? []), ...(b.page ?? [])])] } : {}) };
 }
 
 /** The texts that a value can be. Those with a part that is not known count only when asked for. */
