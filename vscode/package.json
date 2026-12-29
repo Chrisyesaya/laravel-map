@@ -38,7 +38,8 @@
       { "command": "laravelMap.refresh", "title": "Read Project Again", "category": "Laravel Map", "icon": "$(refresh)" },
       { "command": "laravelMap.stop", "title": "Stop Reading", "category": "Laravel Map", "icon": "$(debug-stop)" },
       { "command": "laravelMap.export", "title": "Save Map as HTML", "category": "Laravel Map" },
-      { "command": "laravelMap.choose", "title": "Choose Project", "category": "Laravel Map" }
+      { "command": "laravelMap.choose", "title": "Choose Project", "category": "Laravel Map" },
+      { "command": "laravelMap.language", "title": "Change Language (English, Bahasa Indonesia)", "category": "Laravel Map", "icon": "$(globe)" }
     ],
     "menus": {
       "view/title": [
@@ -47,6 +48,7 @@
         { "command": "laravelMap.find", "when": "view == laravelMap.apis", "group": "navigation@1" },
         { "command": "laravelMap.refresh", "when": "view == laravelMap.apis && !laravelMap.reading", "group": "navigation@2" },
         { "command": "laravelMap.stop", "when": "view == laravelMap.apis && laravelMap.reading", "group": "navigation@2" },
+        { "command": "laravelMap.language", "when": "view == laravelMap.apis", "group": "navigation@3" },
         { "command": "laravelMap.export", "when": "view == laravelMap.apis", "group": "2" },
         { "command": "laravelMap.choose", "when": "view == laravelMap.apis", "group": "2" }
       ]
@@ -54,6 +56,7 @@
     "configuration": {
       "title": "Laravel Map",
       "properties": {
+        "laravelMap.language": { "type": "string", "enum": ["en", "id"], "enumItemLabels": ["English", "Bahasa Indonesia"], "default": "en", "description": "The language of the map, the lists and the messages." },
         "laravelMap.codeLens": { "type": "boolean", "default": true, "description": "Show above each controller method which API it answers." },
         "laravelMap.readOnSave": { "type": "boolean", "default": true, "description": "Read the project again after a PHP file has changed." }
       }

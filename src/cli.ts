@@ -10,6 +10,7 @@ const USAGE = `Usage: laravel-map LARAVEL_FOLDER [options]
 
   --out, -o FILE   where to write the page (laravel-map.html)
   --name NAME      the name of the project in the page (the name of its folder)
+  --lang en|id     the language that the page begins with (en); it can be changed in the page
   --links          let file names open in VS Code; this writes the full path of the folder into the page
   --json           print the result as JSON instead of writing a page
   --against FOLDER compare with the same project in another folder, such as the main branch, and print what changes.
@@ -33,7 +34,7 @@ function once(steps: Step[], seen = new Set<Step>()): Step[] {
 function run(): number {
   let given;
   try {
-    given = parseArgs({ allowPositionals: true, options: { out: { type: "string", short: "o" }, against: { type: "string" }, "fail-on": { type: "string" }, json: { type: "boolean", default: false }, "no-steps": { type: "boolean", default: false }, name: { type: "string" }, links: { type: "boolean", default: false }, help: { type: "boolean", short: "h", default: false } } });
+    given = parseArgs({ allowPositionals: true, options: { out: { type: "string", short: "o" }, against: { type: "string" }, "fail-on": { type: "string" }, json: { type: "boolean", default: false }, "no-steps": { type: "boolean", default: false }, name: { type: "string" }, lang: { type: "string", default: "en" }, links: { type: "boolean", default: false }, help: { type: "boolean", short: "h", default: false } } });
   } catch (error) {
     console.error(`${(error as Error).message.split(". ")[0]}\n\n${USAGE}`);
     return 2;
@@ -41,6 +42,7 @@ function run(): number {
   const { values, positionals } = given;
   if (values.help) { console.log(USAGE); return 0; }
   if (positionals.length !== 1) { console.error(USAGE); return 2; }
+  if (!["en", "id"].includes(values.lang)) { console.error(`--lang does not know "${values.lang}"\n\n${USAGE}`); return 2; }
   const root = resolve(positionals[0]), rules = (values["fail-on"] ?? "").split(",").map((r) => r.trim()).filter(Boolean), wrong = rules.find((r) => !Object.hasOwn(RULES, r));
   if (wrong || (rules.length && !values.against)) { console.error(`${wrong ? `--fail-on does not know "${wrong}"` : "--fail-on needs --against"}\n\n${USAGE}`); return 2; }
   for (const folder of [root, ...(values.against ? [resolve(values.against)] : [])]) if (!statSync(folder, { throwIfNoEntry: false })?.isDirectory()) { console.error(`${folder} is not a folder.`); return 1; }
@@ -70,7 +72,7 @@ function run(): number {
       return 0;
     }
     const out = values.out ?? "laravel-map.html";
-    writeFileSync(out, page(result, values.links ? root.replaceAll("\\", "/") : null));
+    writeFileSync(out, page(result, values.links ? root.replaceAll("\\", "/") : null, undefined, values.lang));
     const unsure = result.apis.filter((a) => a.unsure).length;
     console.log(`${result.apis.length} APIs, ${result.tables.length} tables. ${unsure} APIs have a part that is not certain. ${result.problems.length} problems while reading.`);
     for (const p of result.problems.slice(0, 10)) console.log(`  ${p.file}:${p.line} ${p.text}`);

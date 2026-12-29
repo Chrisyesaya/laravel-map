@@ -22,12 +22,12 @@ function shared(result: Result): object {
   return { ...result, apis: result.apis.map((a) => ({ ...a, steps: a.steps.map(number) })), steps };
 }
 
-export function page(result: Result, root: string | null, editor?: { nonce: string; open: unknown }): string {
-  const data = JSON.stringify({ ...shared(result), root, open: editor?.open }).replaceAll("<", "\\u003c");
-  const script = ["layout.js", "erd.js", "app.js"].map((f) => plain(read(f))).join("\n");
+export function page(result: Result, root: string | null, editor?: { nonce: string; open: unknown }, /** The language that the page begins with, "en" or "id". */ language = "en"): string {
+  const data = JSON.stringify({ ...shared(result), root, open: editor?.open, language }).replaceAll("<", "\\u003c");
+  const script = ["words.js", "layout.js", "erd.js", "app.js"].map((f) => plain(read(f))).join("\n");
   const title = result.project.replace(/[<&]/g, "");
   return `<!doctype html>
-<html lang="en">
+<html lang="${language}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">

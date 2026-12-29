@@ -74,6 +74,7 @@ jobs:
           extension/page/erd.js
           extension/page/layout.js
           extension/page/style.css
+          extension/page/words.js
           extension/readme.md
           LIST
           diff expected.txt found.txt

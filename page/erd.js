@@ -1,5 +1,5 @@
 // The relationship diagram of SchemaViz (Apache-2.0), with marks for columns that are read, changed or sent.
-const plural = (n, one) => `${n} ${n === 1 ? one : `${one}s`}`;
+import { many, say } from "./words.js";
 function s(tag, props, ...children) {
   const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
   for (const [key, value] of Object.entries(props ?? {})) {
@@ -54,7 +54,7 @@ export function createDiagram(all, options = {}) {
 
   const edges = s("g"), nodes = s("g"), world = s("g", null, edges, nodes);
   const canvas = s("svg", { class: "canvas", tabindex: "0", role: "application",
-    "aria-label": "Relationship diagram. Arrow keys move, plus and minus zoom, 0 fits everything. Tab goes through the tables." }, world);
+    "aria-label": say("Relationship diagram. Arrow keys move, plus and minus zoom, 0 fits everything. Tab goes through the tables.") }, world);
 
   const shown = (t) => (mode === "all" ? t.columns : mode === "keys" ? t.columns.filter((c) => c.primary || c.references.length || c.unique) : []);
   const visible = (name) => tables.some((t) => t.name === name);
@@ -150,7 +150,7 @@ export function createDiagram(all, options = {}) {
     const active = hovered ?? selected;
     const on = active === t.name || active === fk.table;
     const many = fk.one_to_one ? `M${x1 + 9 * d1} ${y1 - 5}v10` : `M${x1} ${y1 - 6}L${x1 + 11 * d1} ${y1}L${x1} ${y1 + 6}`;
-    const text = `${t.name}.${fk.columns.join(", ")} → ${fk.table}.${fk.ref_columns.join(", ")}\n${fk.one_to_one ? "At most one" : "Any number"} per ${fk.table}, ${fk.optional ? "optional" : "required"}`;
+    const text = `${t.name}.${fk.columns.join(", ")} → ${fk.table}.${fk.ref_columns.join(", ")}\n${say(`${fk.one_to_one ? "At most one" : "Any number"} per ${fk.table}, ${fk.optional ? "optional" : "required"}`)}`;
     const path = rounded(points);
     return s("g", { class: `edge ${on ? "on" : active ? "dim" : ""} ${fk.optional ? "optional" : ""}` }, s("title", null, text),
       s("path", { class: "hit", d: path }), s("path", { class: "line", d: path }), s("path", { class: "end", d: many }),
@@ -169,7 +169,7 @@ export function createDiagram(all, options = {}) {
     }
     return s("g", { class: `node ${kind.get(t.name)} ${selected === t.name ? "on" : ""} ${near ? "" : "dim"} ${options.touched?.(t.name) ? "touched" : ""}`, id: `n-${t.name}`, "data-name": t.name,
       transform: `translate(${p.x} ${p.y})`, tabindex: "0", role: "button", "aria-pressed": String(selected === t.name),
-      "aria-label": `${t.name}, ${plural(t.columns.length, "column")}, ${plural(t.foreign_keys.length, "reference")}`,
+      "aria-label": `${t.name}, ${many(t.columns.length, "column")}, ${many(t.foreign_keys.length, "reference")}`,
       onkeydown: (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); e.stopPropagation(); select(t.name); } } },
     s("rect", { class: "shade", x: 0, y: 2, width: WIDTH, height: tall, rx: 3 }),
     s("rect", { class: "body", width: WIDTH, height: tall, rx: 3 }),

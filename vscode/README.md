@@ -31,4 +31,5 @@ has only the columns that the code names. Packages in `vendor` are not read.
 ## Settings
 
 - `laravelMap.codeLens`: show the line above controller methods
+- `laravelMap.language`: English (`en`) or Bahasa Indonesia (`id`). The globe above the lists changes it too
 - `laravelMap.readOnSave`: read the project again after a PHP file has changed
