@@ -8,7 +8,7 @@ Open the folder of a Laravel project and click the **Laravel Map** icon in the a
 - **APIs** and **Tables** in the side bar: click one to open its map next to your code.
 - **In the map**: click a file name to go to that line. Point at a step to see its columns in the diagram.
   Click a table to see every API that uses it.
-- **The diagram button** above the lists shows all tables and how they belong together, over the whole window.
+- **The diagram button** above the lists shows all tables and how they belong together, over the whole editor.
 - **Full screen** above the diagram gives it all the space of the editor. `Escape` goes back.
 - **Above each controller method**: which API it answers, and what it changes. Click it to see the map.
 - **Find API or Table** in the command palette (`Ctrl+Shift+P`) also searches names of columns.

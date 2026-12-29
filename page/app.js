@@ -283,12 +283,12 @@ document.body.append(...[
     DATA.unreached.length > 0 && h("details", { class: "problems" }, h("summary", null, many(DATA.unreached.length, "method"), DATA.unreached.length === 1 ? " uses" : " use", " tables outside the APIs"), h("p", { class: "muted" }, "No API was found that leads here: a command, scheduled work, code that nothing calls, or a call that could not be followed."),
       h("ul", null, DATA.unreached.map((u) => h("li", null, u.name, " ", h("span", { class: "muted" }, `${u.file}:${u.line}`)))))),
   main,
-  h("section", { class: "diagram", "aria-label": "Tables" }, h("div", { class: "bar" }, h("ul", { class: "legend" }, Object.entries(LETTER).map(([key, letter]) => h("li", null, h("i", { class: `mark ${key}` }, letter), MEANING[key]))), everything, whole,
+  h("section", { class: "diagram", "aria-label": "Tables" }, h("div", { class: "bar" }, h("ul", { class: "legend" }, Object.entries(LETTER).map(([key, letter]) => h("li", null, h("i", { class: `mark ${key}` }, letter), MEANING[key]))), h("span", { class: "lines" }, "A line joins a column to the table that it refers to."), everything, whole,
     h("button", { type: "button", onclick: () => erd?.fit() }, "Fit"), full), stage)].filter(Boolean));
 
 if (editor) {
   document.body.classList.add("editor");
-  addEventListener("message", (e) => { go(e.data); if (e.data?.diagram) widen(true); });
+  addEventListener("message", (e) => { const every = state.tab === "diagram"; go(e.data); if (e.data?.diagram) widen(true); else if (every) widen(false); });
   // The page is made anew after each reading of the project. Stay where the reader was.
   let before = editor.getState();
   if (before?.wide) widen(true, false);

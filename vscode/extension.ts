@@ -263,19 +263,17 @@ export class LaravelMap implements vscode.CodeLensProvider, vscode.Disposable {
     } else if (typeof message.file === "string") await this.show(message.file, Number(message.line) || 1);
   }
 
-  /** The map over the whole window. The side bar comes back afterwards, when it was there. */
+  /** The map over the whole editor, next to the lists, so that another API or table can still be picked. */
   private async widen(on: boolean): Promise<void> {
     if (on === this.wide) return;
     this.wide = on;
     const run = (name: string) => vscode.commands.executeCommand(`workbench.${name}`);
-    if (on) { this.sideBar = this.apiView.visible || this.tableView.visible; this.panel?.reveal(undefined, false); }
+    if (on) this.panel?.reveal(undefined, false);
     if (on ? vscode.window.tabGroups.all.length > 1 : this.maximized) { await run("action.toggleMaximizeEditorGroup"); this.maximized = on; }
-    if (on) { await run("action.closeSidebar"); await run("action.closePanel"); await run("action.closeAuxiliaryBar"); }
-    else if (this.sideBar) await run("view.extension.laravelMap");
+    if (on) await run("action.closePanel");
   }
   private wide = false;
   private maximized = false;
-  private sideBar = false;
 
   private has(place: Place): boolean { if ("diagram" in place) return true; return Boolean("api" in place ? this.apis.item(place.api) : this.tables.item(place.table)); }
 
