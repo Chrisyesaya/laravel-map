@@ -108,6 +108,45 @@ GET /api/owners/{owner}/pets
 POST /api/owners/{owner}/merge
   owners    R deleted_at id name | W deleted_at | S id name
   pets      R owner_id | W owner_id
+GET /api/board/busy
+  visits    R starts_at vet_id | S starts_at
+  vets      R id name | S name
+GET /api/board/owners
+  owners    R branch_id deleted_at email id phone | S email id phone
+  pets      R deleted_at id owner_id weight
+  visits    R pet_id starts_at
+  branches  R id name | S name
+GET /api/board/filter
+  visits    R id pet_id reason status | S id reason
+  pets      R deleted_at id species_id
+GET /api/board/agenda
+  visits    R id pet_id starts_at vet_id | S id starts_at
+  pets      R deleted_at id owner_id
+POST /api/board/restock
+  medicines R name stock | W name stock supplier_id unit_price
+POST /api/board/void/{id}
+  invoices  R visit_id | W status
+  visits    R id status vet_id
+GET /api/board/ages
+  pets      R born_on deleted_at species_id weight | S born_on weight
+  species   R id name | S name
+GET /api/board/debts
+  owners    R deleted_at id name | S name
+  pets      R deleted_at id owner_id
+  visits    R id pet_id
+  invoices  R paid_total total visit_id | S paid_total total
+POST /api/board/expire
+  visits    R id notes starts_at status | W notes status
+GET /api/board/vets/{vet}
+  vets      R active branch_id id | S active branch_id id name
+  visits    R id pet_id status vet_id | S id pet_id vet_id
+  branches  R id | S city created_at id name updated_at
+  pets      R deleted_at id name | S id name
+PUT /api/board/pets/{pet}/allergies
+  pets      R deleted_at id
+  allergies R medicine_id pet_id | W medicine_id pet_id | D
+  medicines R id name supplier_id | S name
+  suppliers R id name | S name
 `;
 /** The rows of pets come from the request as they are, so their columns are not known. The step says which they can be at most. */
 const UNCERTAIN = ["POST /api/owners"];

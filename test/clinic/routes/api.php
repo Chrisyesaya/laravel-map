@@ -1,5 +1,5 @@
 <?php
-use App\Http\Controllers\{InvoiceController, OwnerController, PetController, ReportController, VisitController};
+use App\Http\Controllers\{BoardController, InvoiceController, OwnerController, PetController, ReportController, VisitController};
 use Illuminate\Support\Facades\Route;
 
 Route::get('pets/search', [PetController::class, 'search']);
@@ -31,3 +31,17 @@ Route::post('owners', [OwnerController::class, 'store']);
 Route::put('owners/{owner}', [OwnerController::class, 'update']);
 Route::get('owners/{owner}/pets', [OwnerController::class, 'pets']);
 Route::post('owners/{owner}/merge', [OwnerController::class, 'merge']);
+
+Route::prefix('board')->controller(BoardController::class)->group(function () {
+    Route::get('busy', 'busy');
+    Route::get('owners', 'owners');
+    Route::get('filter', 'filter');
+    Route::get('agenda', 'agenda');
+    Route::post('restock', 'restock');
+    Route::post('void/{id}', 'void');
+    Route::get('ages', 'ages');
+    Route::get('debts', 'debts');
+    Route::post('expire', 'expire');
+    Route::get('vets/{vet}', 'vet');
+    Route::put('pets/{pet}/allergies', 'replace');
+});
