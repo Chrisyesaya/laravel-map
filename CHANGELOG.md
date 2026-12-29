@@ -8,6 +8,8 @@ projects, then five more, and then four. The first list below was completed by c
 ### Fixed
 
 - In a narrow panel of VS Code, the steps of a long API lay over the diagram and over *Show all tables*.
+- In a panel of 960 to 1100 pixels, the map took only a little more than half of the height.
+
 Found in hi.events, Lychee, Coolify and Laravel.io:
 
 - Routes made with `$router`, `app('router')` or a parameter of that type. In hi.events 3 of 548 APIs were listed, without
@@ -190,6 +192,7 @@ Found in Koel, Monica, BookStack, Crater and Firefly III:
 
 ### Added
 
+- **Full screen** above the diagram gives it all the space there is, also in VS Code. `Escape` goes back.
 - The page puts the APIs of a controller together, says how many a search finds, and leads back with the back button of the
   browser. `/` goes to the search, and the arrow keys through the list.
 - On a narrow screen the name of a file moves below its step, instead of squeezing the text.

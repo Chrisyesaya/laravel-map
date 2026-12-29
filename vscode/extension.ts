@@ -247,7 +247,7 @@ export class LaravelMap implements vscode.CodeLensProvider, vscode.Disposable {
     this.panel!.webview.html = page(this.result!, null, { nonce: randomBytes(16).toString("hex"), open: this.wanted });
   }
 
-  async receive(message: { show?: Place; file?: string; line?: number }): Promise<void> {
+  async receive(message: { show?: Place; file?: string; line?: number; wide?: boolean }): Promise<void> {
     if (message.show) {
       const first = !this.ready, asked = this.wanted;
       this.ready = true;
@@ -257,6 +257,8 @@ export class LaravelMap implements vscode.CodeLensProvider, vscode.Disposable {
       if (this.panel) this.panel.title = id;
       const item = tree.item(id);
       if (item && view.visible) await view.reveal(item, { select: true, focus: false });
+    } else if (typeof message.wide === "boolean") {
+      if (vscode.window.tabGroups.all.length > 1) await vscode.commands.executeCommand("workbench.action.toggleMaximizeEditorGroup");
     } else if (typeof message.file === "string") await this.show(message.file, Number(message.line) || 1);
   }
 

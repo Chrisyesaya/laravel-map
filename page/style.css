@@ -157,7 +157,7 @@ main section { display: grid; gap: 6px; }
 body.editor {
   --bg: var(--vscode-editor-background); --surface: var(--vscode-editorWidget-background, var(--vscode-editor-background)); --ink: var(--vscode-editor-foreground); --muted: var(--vscode-descriptionForeground);
   --line: var(--vscode-panel-border, light-dark(#dde2e9, #2c333d)); --mono: var(--vscode-editor-font-family, monospace);
-  color-scheme: light; padding: 0; font-size: var(--vscode-font-size); font-family: var(--vscode-font-family); grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  color-scheme: light; padding: 0; font-size: var(--vscode-font-size); font-family: var(--vscode-font-family); grid-template: minmax(0, 1fr) / minmax(0, 1fr) minmax(0, 1fr);
 }
 body.editor.vscode-dark, body.editor.vscode-high-contrast:not(.vscode-high-contrast-light) { color-scheme: dark; }
 body.editor.vscode-high-contrast .box { border: 1px solid var(--vscode-contrastBorder); }
@@ -168,3 +168,8 @@ button.place:hover { text-decoration: underline; color: var(--accent); }
 html:has(> .editor) { height: 100%; }
 body.editor { display: grid; height: 100%; }
 body.editor .stage { height: auto; flex: 1; }
+/* the diagram alone */
+body.wide, body.editor.wide { display: grid; height: 100vh; grid-template: minmax(0, 1fr) / minmax(0, 1fr); }
+body.wide > :not(.diagram) { display: none; }
+body.wide .diagram, body.editor.wide .diagram { border: 0; grid-area: 1 / 1; }
+body.wide .stage { height: auto; flex: 1; }
