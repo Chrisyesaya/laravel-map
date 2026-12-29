@@ -173,5 +173,7 @@ body.wide, body.editor.wide { display: grid; height: 100vh; grid-template: minma
 body.wide > :not(.diagram) { display: none; }
 body.wide .diagram, body.editor.wide .diagram { border: 0; grid-area: 1 / 1; }
 body.wide .stage { height: auto; flex: 1; }
-body.every .legend { visibility: hidden; } body.every .check { display: none; }
+.lines { display: none; } body.every .legend { display: none; } body.every .lines { display: block; flex: 1; color: var(--muted); } body.every .check { display: none; }
 .check-columns { display: none; } body.every .check-columns { display: flex; gap: 6px; align-items: center; }
+/* moving the diagram is not selecting its text */
+.diagram { user-select: none; -webkit-user-select: none; } .stage :focus:not(:focus-visible) { outline: none; }

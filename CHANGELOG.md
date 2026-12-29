@@ -192,7 +192,7 @@ Found in Koel, Monica, BookStack, Crater and Firefly III:
 
 ### Added
 
-- A button above the lists in VS Code shows all tables as one diagram, over the whole window, without an API to pick first.
+- A button above the lists in VS Code shows all tables as one diagram, over the whole editor, without an API to pick first.
 - **Full screen** above the diagram gives it all the space there is, also in VS Code. `Escape` goes back.
 - The page puts the APIs of a controller together, says how many a search finds, and leads back with the back button of the
   browser. `/` goes to the search, and the arrow keys through the list.
