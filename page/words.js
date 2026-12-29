@@ -59,6 +59,8 @@ const CHOSEN = {
 };
 const COUNTED = { table: "tabel", place: "bagian", step: "langkah", API: "API", "other API": "API lain", method: "method", column: "kolom", reference: "rujukan" };
 
+const KEPT = { trigger: "Trigger", procedure: "Procedure", function: "Function" };
+
 /** Sentences with something in them, from the longest to the shortest. $1 is put in as it is, and *1 is translated in turn. */
 const PATTERNS = [
   // the page and the extension
@@ -88,6 +90,8 @@ const PATTERNS = [
   [/^Add to (.+)$/, "Tambah ke $1"], [/^Add (?:an? )?(.+)$/, "Tambah $1"], [/^Save whether the address of the (.+) is confirmed$/, "Simpan apakah alamat $1 sudah dikonfirmasi"], [/^Save the (.+)$/, "Simpan $1"],
   [/^(Raise|Lower) a number of (?:the )?(.+)$/, (m, up, of) => `${up === "Raise" ? "Naikkan" : "Turunkan"} sebuah angka di ${of}`], [/^Raise or lower numbers of (.+)$/, "Naikkan atau turunkan angka di $1"], [/^Raise (\S+) of (?:the )?(.+)$/, "Naikkan $1 di $2"], [/^Lower (\S+) of (?:the )?(.+)$/, "Turunkan $1 di $2"],
   [/^Change (?:the )?(.+)$/, "Ubah $1"], [/^Restore (?:the )?(.+)$/, "Pulihkan $1"], [/^Mark (?:the )?(.+) as deleted$/, "Tandai $1 sebagai terhapus"], [/^Delete from (.+)$/, "Hapus dari $1"], [/^Delete (?:the )?(.+)$/, "Hapus $1"],
+  [/^The view (\S+) reads (.+)$/, "View $1 membaca $2"], [/^The (trigger|procedure|function) (\S+) uses (.+)$/, (m, kind, name, table) => `${KEPT[kind]} ${name} memakai ${table}`], [/^The (trigger|procedure|function) (\S+) runs here, and not all of its SQL can be read$/, (m, kind, name) => `${KEPT[kind]} ${name} berjalan di sini, dan tidak semua SQL-nya bisa dibaca`],
+  [/^The procedure (\S+) runs in the database, and its code is not in the migrations$/, "Procedure $1 berjalan di database, dan kodenya tidak ada di migration"], [/^Run ([^]+) in the database$/, "Jalankan $1 di database"],
   [/^The database also deletes its (.+)$/, "Database ikut menghapus $1 miliknya"], [/^The database empties (\S+) of its (.+)$/, "Database mengosongkan $1 di $2 miliknya"],
   [/^Answer (\d+), without content$/, "Jawab $1, tanpa isi"], [/^Answer with ([^]+)$/, "Jawab dengan $1"], [/^Answer from (.+)$/, "Jawab dari $1"], [/^Answer ([^]+)$/, "Jawab $1"], [/^Stop with ([^]+)$/, "Berhenti dengan $1"], [/^Throw ([^]+)$/, "Lempar $1"],
   [/^from ([\w]+\(\))$/, "dari $1"], [/^with a page$/, "dengan halaman"], [/^with ([^]+)$/, "dengan $1"], [/^(\d+), without content$/, "$1, tanpa isi"], [/^from the page$/, "dari halaman"],

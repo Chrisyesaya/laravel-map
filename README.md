@@ -136,17 +136,20 @@ API leads to is listed below the APIs, so that a call this tool does not underst
 
 Before you delete a table or a column, search the code for its name as well.
 
-- Names of tables, columns or classes that come from a request, a configuration or a database.
+- Names of tables, columns or classes that come from a request, `.env` or a database. Each of these says **Not certain**.
+  A rule such as `in:title,views` makes the choices known, and so does a text that is written out in `config/`.
 - Branches: an API lists the tables of all of them, unless the condition compares fixed texts.
 - **In the answer** is not complete: rows that are regrouped or rebuilt on the way are not always followed.
 - Which code of `vendor` runs. Routes and queries of packages are not read, apart from those above. Filament is not followed
-  either.
+  either. A function or a facade of a package that uses tables of its own gives no warning, unless something of the
+  project is handed to it or the class calls itself a model.
 - What the actions of a Livewire component do, as with `wire:click`. What it does when it is shown is followed.
 - `created_at` and `updated_at`, which Eloquent sets by itself, are not listed as changed. The own key of a table
   is not listed when only a relation needs it.
 - `remember_token` and a new hash of the password, which Laravel can write by itself at login and logout.
 - Laravel's own events, such as `QueryExecuted`, for a listener of every event (`*`). It is followed for the events of the project.
-- Stored procedures and triggers of the database.
+- Procedures, triggers and views that no migration makes. Those of the migrations and of a schema dump are followed. For
+  others, a call says **Not certain**, but a trigger that only the server has cannot be seen at all.
 - Very large APIs. After 5000 calls, a method that the same API already used counts as doing the same again, and the API
   says so. Compared with following everything, this left out at most 7 of 333 columns in the APIs that were tried.
 - New words of PHP that the parser does not have yet. A file that cannot be read is listed as a problem.

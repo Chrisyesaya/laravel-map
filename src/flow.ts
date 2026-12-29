@@ -2461,6 +2461,7 @@ export class Tracer {
       if (a.is === "array" && b.is === "array" && b.keys) { const keep = b.keys; return { ...a, keys: a.keys && !a.open ? a.keys.filter((k) => keep.includes(k)) : keep, open: Boolean(b.open), list: undefined, items: new Map([...a.items].filter(([k]) => keep.includes(k))) }; }
       return a;
     }
+    if (/^(is_\w+|gettype|get_debug_type|method_exists|property_exists)$/.test(name)) { given.forEach((a) => this.eval(a, scope)); return OTHER; } // these look at a function and do not run it
     // array_map(fn ($row) => ..., $rows) and the like: the function meets the elements of the list
     const values = given.map((a) => this.callable(a, scope) ?? this.eval(a, scope)), list = values.find((v) => v.is === "array" || (v.is === "row" && v.many) || v.is === "models");
     let made: Value = OTHER;
