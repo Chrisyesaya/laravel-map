@@ -8,7 +8,7 @@ import { page } from "../src/page.ts";
 import type { Told } from "./worker.ts";
 
 /** What the map shows: one API or one table. */
-type Place = { api: string } | { table: string };
+type Place = { api: string } | { table: string } | { diagram: true };
 type Item = { kind: "group"; name: string; apis: Api[] } | { kind: "api"; api: Api; group: string } | { kind: "table"; table: Result["tables"][number]; uses: number };
 
 const many = (n: number, one: string): string => `${n} ${n === 1 ? one : `${one}s`}`;
@@ -226,10 +226,10 @@ export class LaravelMap implements vscode.CodeLensProvider, vscode.Disposable {
       if (place && this.ready) void this.panel.webview.postMessage(place);
       return;
     }
-    const beside = vscode.window.activeTextEditor ? vscode.ViewColumn.Beside : vscode.ViewColumn.Active;
+    const beside = vscode.window.activeTextEditor && !(place && "diagram" in place) ? vscode.ViewColumn.Beside : vscode.ViewColumn.Active;
     this.panel = vscode.window.createWebviewPanel("laravelMap", "Laravel Map", { viewColumn: beside, preserveFocus: true }, { enableScripts: true, retainContextWhenHidden: true, localResourceRoots: [] });
     this.panel.iconPath = vscode.Uri.joinPath(this.context.extensionUri, "media", "icon.png");
-    this.panel.onDidDispose(() => { this.panel = null; this.shown = null; this.wanted = null; });
+    this.panel.onDidDispose(() => { this.maximized = false; void this.widen(false); this.panel = null; this.shown = null; this.wanted = null; });
     this.panel.webview.onDidReceiveMessage((m) => void this.receive(m));
     this.render();
   }
@@ -253,16 +253,31 @@ export class LaravelMap implements vscode.CodeLensProvider, vscode.Disposable {
       this.ready = true;
       if (first && asked && this.has(asked) && JSON.stringify(asked) !== JSON.stringify(message.show)) { void this.panel?.webview.postMessage(asked); return; } // asked for while the page was starting
       this.shown = this.wanted = message.show;
+      if ("diagram" in message.show) { if (this.panel) this.panel.title = "All tables"; return; }
       const id = "api" in message.show ? message.show.api : message.show.table, [view, tree] = "api" in message.show ? [this.apiView, this.apis] : [this.tableView, this.tables];
       if (this.panel) this.panel.title = id;
       const item = tree.item(id);
       if (item && view.visible) await view.reveal(item, { select: true, focus: false });
     } else if (typeof message.wide === "boolean") {
-      if (vscode.window.tabGroups.all.length > 1) await vscode.commands.executeCommand("workbench.action.toggleMaximizeEditorGroup");
+      await this.widen(message.wide);
     } else if (typeof message.file === "string") await this.show(message.file, Number(message.line) || 1);
   }
 
-  private has(place: Place): boolean { return Boolean("api" in place ? this.apis.item(place.api) : this.tables.item(place.table)); }
+  /** The map over the whole window. The side bar comes back afterwards, when it was there. */
+  private async widen(on: boolean): Promise<void> {
+    if (on === this.wide) return;
+    this.wide = on;
+    const run = (name: string) => vscode.commands.executeCommand(`workbench.${name}`);
+    if (on) { this.sideBar = this.apiView.visible || this.tableView.visible; this.panel?.reveal(undefined, false); }
+    if (on ? vscode.window.tabGroups.all.length > 1 : this.maximized) { await run("action.toggleMaximizeEditorGroup"); this.maximized = on; }
+    if (on) { await run("action.closeSidebar"); await run("action.closePanel"); await run("action.closeAuxiliaryBar"); }
+    else if (this.sideBar) await run("view.extension.laravelMap");
+  }
+  private wide = false;
+  private maximized = false;
+  private sideBar = false;
+
+  private has(place: Place): boolean { if ("diagram" in place) return true; return Boolean("api" in place ? this.apis.item(place.api) : this.tables.item(place.table)); }
 
   /** Opens the code next to the map, never on top of it. */
   async show(file: string, line: number): Promise<void> {
@@ -329,7 +344,7 @@ export function activate(context: vscode.ExtensionContext): LaravelMap {
   const watcher = vscode.workspace.createFileSystemWatcher("**/*.php");
   context.subscriptions.push(
     map,
-    command("open", (place?: Place) => map.open(place)), command("find", () => map.find()), command("export", () => map.export()), command("choose", () => map.choose()),
+    command("open", (place?: Place) => map.open(place)), command("diagram", () => map.open({ diagram: true })), command("find", () => map.find()), command("export", () => map.export()), command("choose", () => map.choose()),
     command("stop", () => map.halt()), command("refresh", () => (map.root ? map.read() : map.start())),
     vscode.languages.registerCodeLensProvider({ scheme: "file", pattern: "**/*.php" }, map),
     watcher, watcher.onDidChange((u) => map.touched(u.fsPath)), watcher.onDidCreate((u) => map.touched(u.fsPath)), watcher.onDidDelete((u) => map.touched(u.fsPath)),
