@@ -21,7 +21,8 @@ There is no build step for the reader: Node runs the TypeScript as it is.
 | `src/analyze.ts` | Everything as one plain structure, which `--json` prints |
 | `src/compare.ts` | What is different between two folders of a project |
 | `page/` | The page, also inside VS Code |
-| `vscode/` | The extension |
+| `vscode/` | The extension, with its page in the Marketplace (`vscode/README.md`) |
+| `vscode/film/` | Films the packaged extension in a new VS Code, on GitHub: push to the branch `pictures/run` |
 
 ## Fixing something that is read wrongly
 

@@ -10,7 +10,7 @@ changes and sends. It follows the code through services, repositories, jobs, eve
 It works in VS Code, or as a command that writes one HTML page. PHP is not needed, no database is opened, and
 nothing leaves your computer.
 
-![A map in VS Code: the APIs on the left, the steps and tables of POST /api/orders, and its controller](docs/vscode.png)
+![Clicking GET /api/invoices in VS Code opens its map: the tables and columns, the query with its conditions, and a diagram](docs/map.gif)
 
 Pick a column to see every API that changes, reads or sends it:
 

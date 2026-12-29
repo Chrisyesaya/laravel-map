@@ -4,5 +4,6 @@
 !media/**
 !package.json
 !README.md
+!CHANGELOG.md
 !LICENSE
 !THIRD-PARTY.md

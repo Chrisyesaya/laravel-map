@@ -98,7 +98,7 @@ main > .flow > .step:first-child > .box { border-top: 0; }
 .entry { display: grid; grid-template-columns: minmax(90px, 26%) minmax(0, 1fr); gap: 2px 14px; padding: 7px 0; border-bottom: 1px solid var(--line); }
 .entry:last-child { border-bottom: 0; }
 .entry .table { text-align: left; align-self: start; overflow-wrap: anywhere; }
-.entry dl { margin: 0; display: grid; grid-template-columns: 86px minmax(0, 1fr); gap: 1px 10px; }
+.entry dl { margin: 0; display: grid; grid-template-columns: 100px minmax(0, 1fr); gap: 1px 10px; }
 .entry dt { font-weight: 600; } .entry dd { margin: 0; overflow-wrap: anywhere; }
 .entry .read { color: var(--read); } .entry .write { color: var(--write); } .entry .sent { color: var(--sent); } .entry .delete { color: var(--bad); }
 
@@ -115,7 +115,7 @@ main section { display: grid; gap: 6px; }
 .bar { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; padding: 9px 14px; border-bottom: 1px solid var(--line); background: var(--surface); font-size: 12.5px; }
 .bar button { border: 1px solid var(--line-strong); border-radius: 6px; background: var(--surface); padding: 2px 10px; }
 .legend { display: flex; gap: 12px; flex: 1; }
-.legend li { display: flex; gap: 5px; align-items: center; }
+.legend li { display: flex; gap: 5px; align-items: center; white-space: nowrap; }
 .lines { display: flex; flex-wrap: wrap; gap: 2px 14px; color: var(--muted); } .lines li { display: flex; gap: 6px; align-items: center; } .lines li[hidden] { display: none; }
 .sample { width: 24px; border-top: 1.5px solid var(--line-strong); } .sample.joined { border-top-style: dashed; }
 .mark { font: 700 12px/17px var(--mono); font-style: normal; }

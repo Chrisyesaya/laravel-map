@@ -65,6 +65,7 @@ jobs:
           extension.vsixmanifest
           extension/LICENSE.txt
           extension/THIRD-PARTY.md
+          extension/changelog.md
           extension/dist/extension.cjs
           extension/dist/worker.cjs
           extension/media/icon.png

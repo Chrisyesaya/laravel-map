@@ -78,7 +78,7 @@ function drawTables() {
   lines.children[0].hidden = !keys || (state.tab !== "diagram" && !joined); // with one kind only there is nothing to tell apart
   lines.children[1].hidden = !joined;
   erd = createDiagram(lined, {
-    columns: state.tab === "diagram" && !state.columns ? "keys" : "all", least: editor && state.tab !== "diagram" && 0.55, perRow: state.tab === "diagram" ? Math.max(4, Math.min(12, Math.round(Math.sqrt(tables.length * stage.clientWidth / Math.max(1, stage.clientHeight))))) : editor ? Math.min(4, Math.max(1, Math.floor(stage.clientWidth / 165))) : 4, marks, touched: (name) => (hovered ? parts(hovered).some((p) => p.table === name) : used.has(name)), selected: null, onselect: (name) => { if (name) { openTable(name); widen(false); } } });
+    columns: state.tab === "diagram" && !state.columns ? "keys" : "all", least: editor && state.tab !== "diagram" && 0.5, perRow: state.tab === "diagram" ? Math.max(4, Math.min(12, Math.round(Math.sqrt(tables.length * stage.clientWidth / Math.max(1, stage.clientHeight))))) : editor ? Math.min(4, Math.max(1, Math.floor(stage.clientWidth / 165))) : 4, marks, touched: (name) => (hovered ? parts(hovered).some((p) => p.table === name) : used.has(name)), selected: null, onselect: (name) => { if (name) { openTable(name); widen(false); } } });
   erd.inset.left = 24; erd.inset.right = 24; erd.inset.bottom = 24;
   stage.replaceChildren(erd.element);
   requestAnimationFrame(() => erd?.begin());
@@ -115,9 +115,9 @@ function folding(title, steps, open) {
   return box;
 }
 /** A query that was put together in several places: its parts in the order of the code, each with what it depends on. */
-/** Its place in the file is short next to a step of the same file. */
-const builtView = (step) => h("div", { class: "built" }, step.built.map((p) => h("div", { class: p.when ? "part sometimes" : "part" },
-  p.when && h("p", { class: "when" }, breaking(p.when.map(say).join(", "))), h("div", { class: "line" }, h("pre", { class: "query" }, php(p.code)), (p.line !== step.line || p.file !== step.file) && place(p, p.file === step.file)))));
+/** The name of a file is written once, for the lines that follow each other in it. */
+const builtView = (step) => h("div", { class: "built" }, step.built.map((p, i, all) => h("div", { class: p.when ? "part sometimes" : "part" },
+  p.when && h("p", { class: "when" }, breaking(p.when.map(say).join(", "))), h("div", { class: "line" }, h("pre", { class: "query" }, php(p.code)), (p.line !== step.line || p.file !== step.file) && place(p, p.file === (all[i - 1] ?? step).file)))));
 /** PHP that may break before an arrow, and never inside one. */
 const php = (code) => code.split("->").flatMap((part, i) => (i ? [h("wbr"), h("span", { class: "arrow" }, "->"), part] : [part]));
 function stepView(step, i, all) {
