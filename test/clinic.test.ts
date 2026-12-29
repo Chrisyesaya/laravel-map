@@ -1,0 +1,123 @@
+// A clinic whose code is written in the ways that are easy to misread. What each API does was worked out from the PHP
+// before the map was looked at, and then checked with the SQL that Laravel 12 really sent.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { analyze } from "../src/analyze.ts";
+
+/** R: read, W: changed, S: in the answer, D: rows are deleted. */
+const TRUTH = `
+GET /api/pets
+  pets      R born_on deleted_at id name owner_id species_id weight | S id name
+  owners    R branch_id deleted_at name | S name
+  branches  R city | S city
+  species   R name | S name
+GET /api/pets/search
+  pets      R deleted_at id name owner_id | S id name owner_id
+  owners    R branch_id deleted_at phone
+  visits    R pet_id
+GET /api/pets/{pet}
+  pets       R born_on deleted_at id name | S born_on name
+  visits     R pet_id starts_at status | S starts_at
+  treatments R description medicine_id price quantity visit_id | S description price quantity
+  medicines  R name | S name
+  allergies  R medicine_id pet_id severity | S severity
+PUT /api/pets/{pet}
+  pets      R deleted_at id name weight | W name weight | S id name weight
+DELETE /api/pets/{pet}
+  pets      R deleted_at id | W deleted_at
+  visits    R pet_id status
+POST /api/pets/{pet}/allergies
+  pets      R deleted_at id
+  allergies R medicine_id pet_id | W medicine_id pet_id severity
+  medicines R name | S name
+GET /api/visits
+  visits    R id pet_id starts_at vet_id | S id starts_at
+  pets      R deleted_at id name owner_id | S name
+  owners    R id name | S name
+  vets      R id name | S name
+  invoices  R status total visit_id | S total
+POST /api/visits
+  pets      R deleted_at id
+  vets      R active id name | S id name
+  visits    R starts_at vet_id | W pet_id reason starts_at status vet_id | S created_at id pet_id reason starts_at status updated_at vet_id
+POST /api/visits/{visit}/finish
+  visits      R id | W status
+  medicines   R id stock unit_price | W stock
+  stock_moves W amount kind medicine_id visit_id
+  treatments  W description medicine_id price quantity visit_id
+  invoices    R number total | W issued_on number status total visit_id | S number total
+PATCH /api/visits/{id}
+  visits    R id status | W starts_at vet_id
+DELETE /api/visits/{visit}
+  visits      R id | D
+  invoices    R visit_id | D
+  treatments  D
+  stock_moves W visit_id
+GET /api/invoices
+  invoices  R id issued_on number status total visit_id | S id number total
+  visits    R id pet_id
+  pets      R id name owner_id | S name
+GET /api/invoices/late
+  invoices  R id issued_on number paid_total total visit_id | S id number paid_total total visit_id
+  visits    R pet_id | S created_at id notes pet_id reason starts_at status updated_at vet_id
+  pets      R deleted_at id name owner_id | S id name
+  owners    R deleted_at email
+POST /api/invoices/{invoice}/pay
+  invoices  R id paid_total total | W paid_total status
+  payments  R amount invoice_id | W amount invoice_id method | S amount
+GET /api/reports/income
+  payments  R amount invoice_id | S amount
+  invoices  R id status visit_id
+  visits    R id vet_id
+  vets      R branch_id id
+  branches  R city id name | S name
+GET /api/reports/medicines
+  treatments R medicine_id price quantity | S price quantity
+  medicines  R id name stock supplier_id | S name
+  suppliers  R id name | S name
+GET /api/reports/vets
+  visits    R status vet_id
+  vets      R active branch_id id name | S name
+  branches  R id name | S name
+GET /api/reports/branches
+  branches  R name | S city created_at id name updated_at
+  owners    R branch_id deleted_at
+  pets      R deleted_at owner_id species_id
+  species   R name
+  vets      R active branch_id | S active
+GET /api/reports/contacts
+  suppliers R email name | S email name
+  owners    R deleted_at email name | S email name
+GET /api/reports/shortages
+  medicines R name stock supplier_id | S name
+  suppliers R name | S name
+POST /api/owners
+  owners    R email | W branch_id email name | S branch_id created_at email id name updated_at
+  branches  R id
+  pets      R deleted_at owner_id | W born_on name owner_id species_id weight | S born_on created_at deleted_at id name owner_id species_id updated_at weight
+PUT /api/owners/{owner}
+  owners    R deleted_at email id | W email phone
+GET /api/owners/{owner}/pets
+  owners    R deleted_at id
+  pets      R deleted_at name owner_id | S name
+  visits    R id pet_id starts_at | S starts_at
+POST /api/owners/{owner}/merge
+  owners    R deleted_at id name | W deleted_at | S id name
+  pets      R owner_id | W owner_id
+`;
+/** The rows of pets come from the request as they are: the most that they can fill is listed, and said to be uncertain. */
+const UNCERTAIN = ["POST /api/owners"];
+
+const result = analyze(fileURLToPath(new URL("clinic", import.meta.url)), "clinic");
+const truth = new Map<string, string[]>();
+for (const line of TRUTH.trim().split("\n")) if (line.startsWith(" ")) [...truth.values()].at(-1)!.push(line.trim().replace(/\s+/g, " ")); else truth.set(line, []);
+
+test("every API of the clinic is found", () => assert.deepEqual(result.apis.map((a) => a.id).sort(), [...truth.keys()].sort()));
+
+for (const [id, expected] of truth) test(`the clinic: ${id}`, () => {
+  const api = result.apis.find((a) => a.id === id)!, list = (mark: string, columns: string[]) => (columns.length ? [`${mark} ${[...columns].sort().join(" ")}`] : []);
+  const found = api.tables.filter((t) => !t.middleware).map((t) => `${t.name} ${[...list("R", t.read), ...list("W", t.write), ...list("S", t.sent), ...(t.actions.includes("delete") && !t.write.includes("deleted_at") ? ["D"] : [])].join(" | ")}`);
+  assert.deepEqual(found.sort(), [...expected].sort());
+  assert.equal(Boolean(api.unsure), UNCERTAIN.includes(id), "uncertain");
+});
