@@ -149,7 +149,7 @@ main section { display: grid; gap: 6px; }
 @media (max-width: 700px) {
   html, body { height: auto; } body { display: block; }
   .list { max-height: 34vh; } .stage { height: 60vh; flex: none; }
-  main { overflow: visible; } .warn { top: 0; } .text { min-width: 0; overflow-wrap: anywhere; }
+  body:not(.editor) main { overflow: visible; } .warn { top: 0; } .text { min-width: 0; overflow-wrap: anywhere; }
   .inside .inside { margin-left: -14px; }
 }
 
