@@ -115,9 +115,9 @@ function folding(title, steps, open) {
   return box;
 }
 /** A query that was put together in several places: its parts in the order of the code, each with what it depends on. */
-/** Its place in the file is short next to a step of the same file. */
-const builtView = (step) => h("div", { class: "built" }, step.built.map((p) => h("div", { class: p.when ? "part sometimes" : "part" },
-  p.when && h("p", { class: "when" }, breaking(p.when.map(say).join(", "))), h("div", { class: "line" }, h("pre", { class: "query" }, php(p.code)), (p.line !== step.line || p.file !== step.file) && place(p, p.file === step.file)))));
+/** The name of a file is written once, for the lines that follow each other in it. */
+const builtView = (step) => h("div", { class: "built" }, step.built.map((p, i, all) => h("div", { class: p.when ? "part sometimes" : "part" },
+  p.when && h("p", { class: "when" }, breaking(p.when.map(say).join(", "))), h("div", { class: "line" }, h("pre", { class: "query" }, php(p.code)), (p.line !== step.line || p.file !== step.file) && place(p, p.file === (all[i - 1] ?? step).file)))));
 /** PHP that may break before an arrow, and never inside one. */
 const php = (code) => code.split("->").flatMap((part, i) => (i ? [h("wbr"), h("span", { class: "arrow" }, "->"), part] : [part]));
 function stepView(step, i, all) {
