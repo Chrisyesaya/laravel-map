@@ -255,6 +255,17 @@ function openApi(api) { if (!api) return; Object.assign(state, { tab: "apis", ap
 function openTable(name) { if (!byName.has(name)) return; if (state.table !== name) state.column = null; Object.assign(state, { tab: "tables", table: name }); visit({ table: name }); draw(); top(); reveal(); }
 
 const everything = h("label", { class: "check" }, h("input", { type: "checkbox", onchange: (e) => { state.all = e.target.checked; drawTables(); } }), "Show all tables");
+/** The diagram alone, over all the space there is. In VS Code the map also takes the place of the file beside it. */
+const full = h("button", { type: "button", "aria-pressed": "false", onclick: () => widen(!document.body.classList.contains("wide")) }, "Full screen");
+function widen(on, tell = true) {
+  if (on === document.body.classList.contains("wide")) return;
+  document.body.classList.toggle("wide", on);
+  full.textContent = on ? "Exit full screen" : "Full screen"; full.setAttribute("aria-pressed", String(on));
+  if (tell) editor?.postMessage({ wide: on });
+  editor?.setState({ ...editor.getState(), wide: on });
+  setTimeout(() => erd?.fit(), 250); // when the space around it has changed
+}
+addEventListener("keydown", (e) => { if (e.key === "Escape") widen(false); });
 document.body.append(...[
   !editor && h("aside", null, h("div", { class: "brand" }, h("strong", null, DATA.project), h("small", null, "Laravel Map")), tabs, search, found, list,
     DATA.problems.length > 0 && h("details", { class: "problems" }, h("summary", null, `${DATA.problems.length} ${DATA.problems.length === 1 ? "place" : "places"} could not be read`), h("ul", null, DATA.problems.map((p) => h("li", null, p.text, " ", h("span", { class: "muted" }, `${p.file}:${p.line}`))))),
@@ -264,14 +275,15 @@ document.body.append(...[
       h("ul", null, DATA.unreached.map((u) => h("li", null, u.name, " ", h("span", { class: "muted" }, `${u.file}:${u.line}`)))))),
   main,
   h("section", { class: "diagram", "aria-label": "Tables" }, h("div", { class: "bar" }, h("ul", { class: "legend" }, Object.entries(LETTER).map(([key, letter]) => h("li", null, h("i", { class: `mark ${key}` }, letter), MEANING[key]))), everything,
-    h("button", { type: "button", onclick: () => erd?.fit() }, "Fit")), stage)].filter(Boolean));
+    h("button", { type: "button", onclick: () => erd?.fit() }, "Fit"), full), stage)].filter(Boolean));
 
 if (editor) {
   document.body.classList.add("editor");
   addEventListener("message", (e) => go(e.data));
   // The page is made anew after each reading of the project. Stay where the reader was.
   let before = editor.getState();
-  main.addEventListener("scroll", () => editor.setState({ place: trail.at(-1), scroll: main.scrollTop }));
+  if (before?.wide) widen(true, false);
+  main.addEventListener("scroll", () => editor.setState({ place: trail.at(-1), scroll: main.scrollTop, wide: document.body.classList.contains("wide") }));
   go(DATA.open ?? { api: DATA.apis[0]?.id });
   if (!trail.length) go({ api: DATA.apis[0]?.id }); // the place is gone from the project
   if (before && JSON.stringify(before.place) === JSON.stringify(trail.at(-1))) main.scrollTop = before.scroll;

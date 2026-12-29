@@ -28,6 +28,13 @@ const tests = {
     await until("the table", () => map.shown?.table === "sessions");
     assert.equal(map.panel, panel);
   },
+  async "the diagram takes the whole editor, and gives it back"(map) {
+    const commands = await vscode.commands.getCommands(true), groups = vscode.window.tabGroups.all.length;
+    assert.ok(commands.includes("workbench.action.toggleMaximizeEditorGroup"));
+    await map.receive({ wide: true });
+    await map.receive({ wide: false });
+    assert.equal(vscode.window.tabGroups.all.length, groups);
+  },
   async "a step opens its line next to the map"(map) {
     const step = map.result.apis.find((a) => a.id === "GET /api/legacy").steps.find((s) => s.table);
     await map.receive({ file: step.file, line: step.line });
