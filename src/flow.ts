@@ -1063,7 +1063,7 @@ export class Tracer {
 
   /** What a page writes is in the answer. */
   private written(value: Value): void {
-    if (value.is === "field") for (const { table, column } of value.refs) this.use(table, "sent", [column]);
+    if (value.is === "field" || value.is === "text") for (const { table, column } of value.refs ?? []) this.use(table, "sent", [column]);
     else if (value.is === "either") value.options.forEach((o) => this.written(o));
     else if (value.is === "model" || value.is === "models") this.respond(value); // as JSON
   }
