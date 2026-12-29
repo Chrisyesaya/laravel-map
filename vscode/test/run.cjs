@@ -35,6 +35,15 @@ const tests = {
     await map.receive({ wide: false });
     assert.equal(vscode.window.tabGroups.all.length, groups);
   },
+  async "the diagram of all tables has a button of its own"(map) {
+    const before = map.shown;
+    await vscode.commands.executeCommand("laravelMap.diagram");
+    await until("the diagram", () => map.shown?.diagram && map.wide);
+    assert.equal(map.panel.title, "All tables");
+    await map.receive({ wide: false });
+    await vscode.commands.executeCommand("laravelMap.open", before);
+    await until("the table again", () => map.shown?.table === before.table);
+  },
   async "a step opens its line next to the map"(map) {
     const step = map.result.apis.find((a) => a.id === "GET /api/legacy").steps.find((s) => s.table);
     await map.receive({ file: step.file, line: step.line });

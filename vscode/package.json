@@ -34,6 +34,7 @@
     "commands": [
       { "command": "laravelMap.find", "title": "Find API or Table", "category": "Laravel Map", "icon": "$(search)" },
       { "command": "laravelMap.open", "title": "Open Map", "category": "Laravel Map", "icon": "$(open-preview)" },
+      { "command": "laravelMap.diagram", "title": "Show Diagram of All Tables", "category": "Laravel Map", "icon": "$(type-hierarchy)" },
       { "command": "laravelMap.refresh", "title": "Read Project Again", "category": "Laravel Map", "icon": "$(refresh)" },
       { "command": "laravelMap.stop", "title": "Stop Reading", "category": "Laravel Map", "icon": "$(debug-stop)" },
       { "command": "laravelMap.export", "title": "Save Map as HTML", "category": "Laravel Map" },
@@ -41,6 +42,8 @@
     ],
     "menus": {
       "view/title": [
+        { "command": "laravelMap.diagram", "when": "view == laravelMap.tables", "group": "navigation@1" },
+        { "command": "laravelMap.diagram", "when": "view == laravelMap.apis", "group": "navigation@0" },
         { "command": "laravelMap.find", "when": "view == laravelMap.apis", "group": "navigation@1" },
         { "command": "laravelMap.refresh", "when": "view == laravelMap.apis && !laravelMap.reading", "group": "navigation@2" },
         { "command": "laravelMap.stop", "when": "view == laravelMap.apis && laravelMap.reading", "group": "navigation@2" },

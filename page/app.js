@@ -22,7 +22,7 @@ const many = (n, one) => `${n} ${n === 1 ? one : `${one}s`}`;
 /** An address or a name of a class that may only break where a reader would pause. */
 const breaking = (text) => text.split(/(?<=[/\\@]|::)/).flatMap((part, i) => (i ? [h("wbr"), part] : [part]));
 const short = (name) => name.split("\\").at(-1);
-const state = { tab: "apis", api: null, table: null, column: null, search: "", method: "", all: false };
+const state = { tab: "apis", api: null, table: null, column: null, search: "", method: "", all: false, /** The diagram of all tables starts with keys alone when there are many. */ columns: DATA.tables.length <= 20 };
 
 // -- tables for the diagram ----------------------------------------------------------
 const byName = new Map(DATA.tables.map((t) => [t.name, t]));
@@ -44,7 +44,7 @@ function marks(table, column) {
     const used = state.api?.tables.find((t) => t.name === table);
     return used ? Object.keys(LETTER).filter((k) => used[k].includes(column)).map((k) => LETTER[k]).join("") : "";
   }
-  if (state.table !== table || (state.column && state.column !== column)) return "";
+  if (state.tab === "diagram" || state.table !== table || (state.column && state.column !== column)) return "";
   const uses = DATA.apis.flatMap((a) => a.tables.filter((t) => t.name === table));
   return Object.keys(LETTER).filter((k) => uses.some((u) => u[k].includes(column))).map((k) => LETTER[k]).join("");
 }
@@ -55,14 +55,14 @@ const stage = h("div", { class: "stage" });
 let erd = null;
 function drawTables() {
   erd?.destroy();
-  const used = state.tab === "apis" ? new Set(state.api ? own(state.api).map((t) => t.name) : []) : neighbours(state.table);
+  const used = state.tab === "apis" ? new Set(state.api ? own(state.api).map((t) => t.name) : []) : state.tab === "diagram" ? new Set() : neighbours(state.table);
   // With only the columns that matter here, many tables still fit on the screen.
   const touched = (t) => { const u = state.api?.tables.find((x) => x.name === t.name); return t.columns.filter((c) => c.primary || [u.read, u.write, u.sent].some((l) => l.includes(c.name))); };
-  const shown = state.all ? tables : tables.filter((t) => used.has(t.name)).map((t) => (state.tab === "apis" ? { ...t, columns: touched(t) } : t));
-  if (!shown.length) { stage.replaceChildren(h("p", { class: "empty" }, "This API uses no table that is known.")); erd = null; return; }
+  const shown = state.all || state.tab === "diagram" ? tables : tables.filter((t) => used.has(t.name)).map((t) => (state.tab === "apis" ? { ...t, columns: touched(t) } : t));
+  if (!shown.length) { stage.replaceChildren(h("p", { class: "empty" }, state.tab === "diagram" ? "No table was found in this project." : "This API uses no table that is known.")); erd = null; return; }
   const names = new Set(shown.map((t) => t.name));
   erd = createDiagram(shown.map((t) => ({ ...t, foreign_keys: t.foreign_keys.filter((fk) => names.has(fk.table)) })), {
-    columns: "all", least: editor && 0.55, perRow: editor ? Math.min(4, Math.max(1, Math.floor(stage.clientWidth / 165))) : 4, marks, touched: (name) => (hovered ? parts(hovered).some((p) => p.table === name) : used.has(name)), selected: null, onselect: (name) => { if (name) openTable(name); } });
+    columns: state.tab === "diagram" && !state.columns ? "keys" : "all", least: editor && state.tab !== "diagram" && 0.55, perRow: state.tab === "diagram" ? Math.max(4, Math.min(12, Math.round(Math.sqrt(tables.length * stage.clientWidth / Math.max(1, stage.clientHeight))))) : editor ? Math.min(4, Math.max(1, Math.floor(stage.clientWidth / 165))) : 4, marks, touched: (name) => (hovered ? parts(hovered).some((p) => p.table === name) : used.has(name)), selected: null, onselect: (name) => { if (name) { openTable(name); widen(false); } } });
   erd.inset.left = 24; erd.inset.right = 24; erd.inset.bottom = 24;
   stage.replaceChildren(erd.element);
   requestAnimationFrame(() => erd?.begin());
@@ -233,7 +233,8 @@ function clear() { search.value = state.search = ""; drawList(); search.focus();
 function draw() {
   hovered = null;
   drawList();
-  main.replaceChildren(...[editor && trail.length > 1 && h("button", { class: "back", type: "button", onclick: back }, "← Back"), state.tab === "apis" ? (state.api ? apiView(state.api) : h("p", { class: "empty" }, "No API was found.")) : tableView(state.table)].flat().filter(Boolean));
+  main.replaceChildren(...[editor && trail.length > 1 && h("button", { class: "back", type: "button", onclick: back }, "← Back"), state.tab === "apis" ? (state.api ? apiView(state.api) : h("p", { class: "empty" }, "No API was found.")) : state.tab === "tables" ? tableView(state.table) : null].flat().filter(Boolean));
+  layout();
   drawTables();
 }
 const top = () => { main.scrollTop = 0; };
@@ -249,22 +250,30 @@ function visit(place) {
   if (JSON.stringify(trail.at(-1)) !== JSON.stringify(place)) trail.push(place);
   editor.postMessage({ show: place });
 }
-const go = (place) => { if (place?.table) openTable(place.table); else openApi(DATA.apis.find((a) => a.id === place?.api)); };
+const go = (place) => { if (place?.diagram) openDiagram(); else if (place?.table) openTable(place.table); else openApi(DATA.apis.find((a) => a.id === place?.api)); };
 function back() { trail.pop(); go(trail.at(-1)); }
 function openApi(api) { if (!api) return; Object.assign(state, { tab: "apis", api }); visit({ api: api.id }); draw(); top(); reveal(); }
 function openTable(name) { if (!byName.has(name)) return; if (state.table !== name) state.column = null; Object.assign(state, { tab: "tables", table: name }); visit({ table: name }); draw(); top(); reveal(); }
+/** All tables and how they belong together, without an API or a table beside them. */
+function openDiagram() { state.tab = "diagram"; visit({ diagram: true }); draw(); }
 
 const everything = h("label", { class: "check" }, h("input", { type: "checkbox", onchange: (e) => { state.all = e.target.checked; drawTables(); } }), "Show all tables");
+const whole = h("label", { class: "check-columns" }, h("input", { type: "checkbox", checked: state.columns, onchange: (e) => { state.columns = e.target.checked; drawTables(); } }), "Show all columns");
 /** The diagram alone, over all the space there is. In VS Code the map also takes the place of the file beside it. */
-const full = h("button", { type: "button", "aria-pressed": "false", onclick: () => widen(!document.body.classList.contains("wide")) }, "Full screen");
+const full = h("button", { type: "button", "aria-pressed": "false", onclick: () => widen(!wide) }, "Full screen");
+let wide = false;
+function layout() { document.body.classList.toggle("wide", wide || state.tab === "diagram"); document.body.classList.toggle("every", state.tab === "diagram"); }
 function widen(on, tell = true) {
-  if (on === document.body.classList.contains("wide")) return;
-  document.body.classList.toggle("wide", on);
+  if (on === wide) return;
+  wide = on; layout();
   full.textContent = on ? "Exit full screen" : "Full screen"; full.setAttribute("aria-pressed", String(on));
   if (tell) editor?.postMessage({ wide: on });
   editor?.setState({ ...editor.getState(), wide: on });
-  setTimeout(() => erd?.fit(), 250); // when the space around it has changed
+  resized();
 }
+let later = 0;
+function resized() { clearTimeout(later); later = setTimeout(() => { if (state.tab === "diagram") drawTables(); else if (wide) erd?.fit(); }, 150); }
+addEventListener("resize", () => { if (wide || state.tab === "diagram") resized(); });
 addEventListener("keydown", (e) => { if (e.key === "Escape") widen(false); });
 document.body.append(...[
   !editor && h("aside", null, h("div", { class: "brand" }, h("strong", null, DATA.project), h("small", null, "Laravel Map")), tabs, search, found, list,
@@ -274,17 +283,18 @@ document.body.append(...[
     DATA.unreached.length > 0 && h("details", { class: "problems" }, h("summary", null, many(DATA.unreached.length, "method"), DATA.unreached.length === 1 ? " uses" : " use", " tables outside the APIs"), h("p", { class: "muted" }, "No API was found that leads here: a command, scheduled work, code that nothing calls, or a call that could not be followed."),
       h("ul", null, DATA.unreached.map((u) => h("li", null, u.name, " ", h("span", { class: "muted" }, `${u.file}:${u.line}`)))))),
   main,
-  h("section", { class: "diagram", "aria-label": "Tables" }, h("div", { class: "bar" }, h("ul", { class: "legend" }, Object.entries(LETTER).map(([key, letter]) => h("li", null, h("i", { class: `mark ${key}` }, letter), MEANING[key]))), everything,
+  h("section", { class: "diagram", "aria-label": "Tables" }, h("div", { class: "bar" }, h("ul", { class: "legend" }, Object.entries(LETTER).map(([key, letter]) => h("li", null, h("i", { class: `mark ${key}` }, letter), MEANING[key]))), everything, whole,
     h("button", { type: "button", onclick: () => erd?.fit() }, "Fit"), full), stage)].filter(Boolean));
 
 if (editor) {
   document.body.classList.add("editor");
-  addEventListener("message", (e) => go(e.data));
+  addEventListener("message", (e) => { go(e.data); if (e.data?.diagram) widen(true); });
   // The page is made anew after each reading of the project. Stay where the reader was.
   let before = editor.getState();
   if (before?.wide) widen(true, false);
-  main.addEventListener("scroll", () => editor.setState({ place: trail.at(-1), scroll: main.scrollTop, wide: document.body.classList.contains("wide") }));
+  main.addEventListener("scroll", () => editor.setState({ place: trail.at(-1), scroll: main.scrollTop, wide }));
   go(DATA.open ?? { api: DATA.apis[0]?.id });
+  if (DATA.open?.diagram && !before) widen(true);
   if (!trail.length) go({ api: DATA.apis[0]?.id }); // the place is gone from the project
   if (before && JSON.stringify(before.place) === JSON.stringify(trail.at(-1))) main.scrollTop = before.scroll;
 }
