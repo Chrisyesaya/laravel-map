@@ -7,6 +7,7 @@ projects, then five more, and then four. The first list below was completed by c
 
 ### Fixed
 
+- In a narrow panel of VS Code, the steps of a long API lay over the diagram and over *Show all tables*.
 Found in hi.events, Lychee, Coolify and Laravel.io:
 
 - Routes made with `$router`, `app('router')` or a parameter of that type. In hi.events 3 of 548 APIs were listed, without
