@@ -102,7 +102,7 @@ const NONE = new Map<string, Entry>();
 
 type Query = { is: "query"; table: string | null; model: Model | null; reads: Set<string>; notes: string[]; extra: Map<string, Set<string>>; with: string[]; names?: Map<string, string>; /** What was written, until all joins are known. */ later?: { part: "column" | "select" | "raw" | "rawSelect"; text: string }[]; named?: Map<string, Ref[]>; /** Results of the queries inside this one, by the name they got. */ results?: Map<string, Map<string, Ref[]>>; only?: string[]; relation?: Relation; pivotOf?: Model;
   connection: string; /** The row whose relation this is. */ of?: Value & { is: "model" };
-  /** It ran. */ done?: boolean; /** withCount() and the like ask for every column, so that get(["id"]) after it changes nothing. */ whole?: boolean; /** Queries that are put under this one. */ under?: Query[]; /** How many of the "later" the model itself asks for, in its scopes. */ start?: number; /** Tables that only a query inside this one uses. */ inner: Set<string>;
+  /** It ran. */ done?: boolean; /** withCount() and the like ask for every column, so that get(["id"]) after it changes nothing. */ whole?: boolean; /** What the query in its FROM gives. Its own select() chooses from that. */ base?: Map<string, Ref[]>; chosen?: boolean; /** Queries that are put under this one. */ under?: Query[]; /** How many of the "later" the model itself asks for, in its scopes. */ start?: number; /** Tables that only a query inside this one uses. */ inner: Set<string>;
   /** Rule::exists(...) and Rule::unique(...), which ask when something is validated. */ rule?: { kind: string; column: string | null };
   /** with(["items" => fn ($q) => ...]) */ shaped: Map<string, Value & { is: "function" }> };
 
@@ -121,7 +121,7 @@ type Value =
   | { is: "request"; klass: string | null; rules: string[] | null }
   | { is: "array"; keys: string[] | null; items: Map<string, Value>; /** Values without a key, in order. */ list?: Value[]; each?: Value; /** Has more keys, chosen while running. */ open?: boolean; /** Its keys are the values of these columns, as after groupBy("status"). */ labels?: Ref[]; /** This is what a page of Blade gets: the names that the page can have. */ page?: string[] }
   | { is: "class"; klass: string }
-  | { is: "text"; value: string }
+  | { is: "text"; value: string; /** The columns that are part of it, as in "$post->title (new)". */ refs?: Ref[] }
   | { is: "number"; /** In a list that is written out, since names are made from it: "price_{$size}". */ value: string }
   | { is: "resource"; klass: string; inner: Value }
   | { is: "other"; /** Known to be null, which is not the same as unknown. */ nothing?: boolean; /** Can be anything, also something that uses a table. Without this it is a date, a text, a file and so on. */ unknown?: boolean };
@@ -177,6 +177,8 @@ const KINDS = 8;
 type Known = { /** Only the same for an API with these models in its address. */ address?: string; steps: Step[]; usage: Map<string, Usage>; result: Value; waiting: Map<Node, { file: File; line: number }>; ran: Set<Node>; /** It returned $this. */ itself?: boolean; /** What it wrote into its own object. */ after?: Map<string, Value>; /** The static properties it set. */ wrote?: Map<string, Value> };
 /** Variables that every page has, or that a component gets from its content. */
 const ALWAYS = new Set(["errors", "slot", "attributes", "loop", "message", "component", "app", "__env", "__data", "__path", "_instance", "this"]);
+/** Classes that make a text, a number or a date from what they get. */
+const HELPS = /^(Str|Carbon|Number|Js|(Illuminate\\Support\\(Str|Number|Carbon|Js|Facades\\Date))|Carbon\\Carbon(Immutable)?)$/;
 /** What leaves a row as it is. */
 const UNTOUCHED = /^(load|loadMissing|loadCount|only|makeHidden|setHidden|toArray|toJson|jsonSerialize|relationLoaded|getKey|getRouteKey|is|isNot|exists)$/;
 const LOGIN = /^(login|logout|logoutCurrentDevice|logoutOtherDevices|attempt|attemptWhen|validate|once|loginUsingId|onceUsingId|sendResetLink|reset)$/;
@@ -828,7 +830,7 @@ export class Tracer {
     if (value.is === "array" && value.page) return; // a page sends what it writes
     if (value.is === "either") for (const one of value.options) this.respond(one);
     else if (value.is === "model" || value.is === "models") this.sent(value.model, value.loaded, value.only ?? (value.is === "model" && !value.pending.size ? value.made ?? null : null));
-    else if (value.is === "field") for (const { table, column } of value.refs) this.use(table, "sent", [column]);
+    else if (value.is === "field" || value.is === "text") for (const { table, column } of value.refs ?? []) this.use(table, "sent", [column]);
     else if (value.is === "row" && value.fields) for (const { table, column } of [...value.fields.values()].flat()) this.use(table, "sent", [column]);
     else if (value.is === "row" && value.named?.size) { this.respond({ is: "field", refs: [...value.named.values()].flat() }); if (!value.only) this.use(value.table, "sent", this.tables.get(value.table)?.columns.keys() ?? []); }
     else if (value.is === "row") this.use(value.table, "sent", value.only ?? this.tables.get(value.table)?.columns.keys() ?? []);
@@ -836,7 +838,7 @@ export class Tracer {
   }
   private sent(model: Model, loaded: Loaded, only: string[] | null): void {
     const all = only ?? [...(this.tables.get(model.table)?.columns.keys() ?? [])];
-    for (const { table, column } of [...(loaded.named?.values() ?? [])].flat()) if (table !== model.table) this.use(table, "sent", [column]); // select("pets.name as pet")
+    for (const [name, refs] of loaded.named ?? []) for (const { table, column } of refs) if (table !== model.table || (name !== column && !model.hidden.includes(name))) this.use(table, "sent", [column]); // select("pets.name as pet")
     this.use(model.table, "sent", all.filter((c) => !model.hidden.includes(c)));
     for (const [name, entry] of loaded) {
       const target = this.models.get(model.relations.get(name)?.model ?? "");
@@ -1182,7 +1184,10 @@ export class Tracer {
         else if (hit && asked) { const found = this.follow(asked, value, [this.begin(value.model), OTHER, NOTHING], scope, parameter); if (found.is === "query") this.finishQuery(found, `Find the ${name} from the address, or answer 404`, parameter, scope); }
         else if (hit) {
           const key = hit[2] ?? this.routeKey(value.model);
-          this.data("read", value.model.table, `Find the ${name} from the address, or answer 404`, [key, ...(value.model.softDeletes ? ["deleted_at"] : [])], [], scope, parameter);
+          const query = this.begin(value.model);
+          this.settle(query);
+          this.data("read", value.model.table, `Find the ${name} from the address, or answer 404`, [key, ...query.reads], [], scope, parameter);
+          this.more(query, scope, parameter);
           value = { ...value, bound: key };
         }
       }
@@ -2442,8 +2447,10 @@ export class Tracer {
       this.unsure(`The command ${source(given[0])} is run, and its code is not followed`, scope, node); return OTHER;
     }
     let result: Value = OTHER;
+    const worked: Value[] = [];
     for (const a of given) if (this.callable(a, scope)) result = this.closure(a, scope, []); else {
       const held = this.eval(a, scope);
+      worked.push(held);
       if (last !== "Arr" && !(last === "Cache" && /^(put|forever|add|set|putMany)$/.test(name))) { this.handed(held, `${last}::${name}()`, scope, node); this.leaves(klass, held, `${last}::${name}()`, scope, node); }
       if (held.is === "array" && last !== "Route") for (const one of new Set([...(held.list ?? []), ...held.items.values()])) if (one.is === "function") this.invoke(one, [], scope, node); // Inertia::render("Home", ["posts" => fn () => ...]) and Concurrency::run([fn () => ...])
     }
@@ -2454,6 +2461,7 @@ export class Tracer {
     }
     if (last === "Schema" && !/^(has|get|connection)/.test(name)) this.unsure(`Schema::${name}() changes the database itself`, scope, node);
     if ((last === "Cache" || last === "Session") && /^(get|pull|many)$/.test(name)) return UNKNOWN;
+    if (HELPS.test(klass)) { const from = merged(worked); if (from.is === "field") return from; } // Str::limit($post->body)
     return result;
   }
 
@@ -2879,10 +2887,11 @@ export class Tracer {
       }
       if (name === "crossJoin") return listed({ is: "array", keys: null, items: new Map(), list: [item, ...given.map((a) => this.element(this.eval(a, scope)))] });
       let labels = owner.is === "array" ? owner.labels : undefined;
+      const got: Value[] = [];
       if (name === "countBy" && item.is !== "model" && item.is !== "row") labels = undefined;
       if (item.is === "model" || item.is === "row") { // $posts->sortBy("views"), ->where("status", 1), ->pluck("user.name")
         const by = NUMBER.has(name) || (name === "implode" && isString(given[0])) || /^(where\w*|firstWhere|sortBy|sortByDesc|groupBy|keyBy|unique|countBy|select|partition|every|sole|duplicates|median|mode)$/.test(name) || (/^(contains(Strict|OneItem)?|doesntContain(Strict)?|some)$/.test(name) && given.length > 1) ? isString(given[0]) || !NUMBER.has(name) ? given.slice(0, name === "pluck" ? 2 : 1).flatMap((a) => (this.callable(a, scope) ? [] : this.words(a, scope))) : [] : [];
-        for (const one of by) if (/^[\w.*]+$/.test(one)) { const at = this.path(item, one, scope, node); if (/^(groupBy|countBy)$/.test(name) && at.is === "field") labels = [...(labels ?? []), ...at.refs]; }
+        for (const one of by) if (/^[\w.*]+$/.test(one)) { const at = this.path(item, one, scope, node); got.push(at); if (/^(groupBy|countBy)$/.test(name) && at.is === "field") labels = [...(labels ?? []), ...at.refs]; }
       }
       if (name === "loadMorph" && owner.is === "models") {
         const [relation] = this.words(given[0], scope), found = owner.model.relations.get(relation ?? ""), kinds = given[1]?.kind === "array" ? given[1].items : [];
@@ -2914,6 +2923,7 @@ export class Tracer {
       if (/^(chunk|split|splitIn|partition|sliding|chunkWhile|groupBy)$/.test(name) && (owner.is !== "array" || ((owner.each ?? owner.list?.[0])?.is === "object" && !owner.items.size))) return { is: "array", keys: null, items: new Map(), each: owner, labels }; // lists of lists
       if (name === "flatMap") mapped = this.each(mapped, (one) => (one.is === "models" || one.is === "array" || (one.is === "row" && one.many) ? this.element(one) : one)); // the lists become one list
       if (name === "map" || name === "transform" || name === "flatMap" || name === "mapWithKeys" || name === "mapInto" || name === "through") return { is: "array", keys: null, items: new Map(), each: mapped, labels: name === "map" || name === "transform" ? labels : undefined };
+      if (/^(sum|avg|average|max|min|median|implode|join)$/.test(name)) { const from = merged([...got, mapped, ...(item.is === "field" ? [item] : [])]); if (from.is === "field") return from; } // $lines->sum("price")
       if (name === "countBy" && labels) return { is: "array", keys: null, items: new Map(), labels };
       return SAME.has(name) || /^(each|where.*|chunk|split|splitIn|partition|skip|slice|take|takeWhile|takeUntil|skipWhile|skipUntil|ensure|select|shuffle|nth|forPage|diff|intersect|duplicates|only|except|sliding|zip|pad|dedupe|getCollection|setCollection|items|withQueryString|onEachSide|fragment|withPath|setPath|appends|through|tap|pipe|when|unless|getIterator|lazy|remember|eager|values|collapse|flatten|sole|toBase|find|get|pull)$/.test(name) ? owner : item.is === "model" && !COUNTS.test(name) ? UNKNOWN : OTHER;
     }
@@ -2931,6 +2941,7 @@ export class Tracer {
       return OTHER;
     }
     if (name === "get" && /propertylookup$/.test(root.kind) && text(root.offset) === "attributes") return UNKNOWN; // middleware can put a model there
+    if (owner.is === "field" || (owner.is === "text" && owner.refs)) return owner; // $post->created_at->format("Y")
     if (owner.is !== "other" || !owner.unknown) return OTHER;
     if (!this.suspicious(name)) return UNKNOWN;
     this.unsure(`${name}() may use a table, but it is not clear what ${source(root)} is`, scope, node);
@@ -3196,7 +3207,12 @@ export class Tracer {
     for (const { part, text: sql } of later) {
       if (part === "column") { other.push(sql); continue; }
       if (part === "select") {
-        const [column, as] = sql.split(/\s+as\s+/i), ref = this.place(query, column);
+        const [column, as] = sql.split(/\s+as\s+/i), ref = this.place(query, column), cut = column.lastIndexOf("."), before = cut > 0 ? query.names?.get(column.slice(0, cut)) : query.table;
+        if (query.base) {
+          if (!query.chosen) { named.clear(); query.chosen = true; }
+          const held = before === query.table ? query.base.get(column.slice(cut + 1).trim()) : undefined;
+          if (held) { named.set((as ?? column.slice(cut + 1)).trim(), held); continue; }
+        }
         this.note(query, column);
         if (ref) named.set((as ?? ref.column).trim(), [ref]);
         continue;
@@ -3213,7 +3229,7 @@ export class Tracer {
       if (query.extra.size > query.inner.size && known && !known.inferred) for (const [word] of sql.replace(/'[^']*'|\w+\.\w+|\bas\s+\w+/gi, "").matchAll(/[a-z_]\w*(?!\s*[(\w])/gi)) if (known.columns.has(word)) query.reads.add(word);
     }
     for (const column of other) {
-      const own = named.get(column.trim()); // the name of a result, such as in orderBy('total')
+      const own = named.get(column.trim()) ?? query.base?.get(column.trim().split(".").at(-1)!); // the name of a result, such as in orderBy('total')
       if (own) { for (const ref of own) this.note(query, `${ref.table}.${ref.column}`); continue; }
       this.note(query, column);
     }
@@ -3417,7 +3433,7 @@ export class Tracer {
           if (!owner || !relation || !target) { this.unsure(`${part} is not a relation that can be followed`, scope, node); break; }
           const inner = this.begin(target), end = at === parts.length - 1;
           if (end && this.callable(given.at(-1), scope)) this.closure(given.at(-1), scope, [inner]);
-          else if (end && /Relation$/.test(name)) this.words(given[1], scope).forEach((c) => this.column(inner, c));
+          else if (end && /Relation$/.test(name)) { this.words(given[1], scope).forEach((c) => this.column(inner, c)); given.slice(2).forEach((a) => this.eval(a, scope)); }
           this.settle(inner);
           this.relationRead(owner, relation, target, `Only those with matching ${part}`, scope, node, [...inner.reads]);
           this.more(inner, scope, node);
@@ -3482,7 +3498,7 @@ export class Tracer {
           if (one.is === "function" || one.is === "method") { sub = fresh(null, null, query.connection); const made = this.invoke(one, [sub], scope, node); if (made.is === "query" && made.table) sub = made; }
           if (sub.is === "query" && sub.table) {
             this.settle(sub);
-            Object.assign(query, { table: sub.table, connection: sub.connection, names: new Map([...(sub.names ?? []), ...(query.names ?? []), ...(label ? [[label, sub.table] as const] : [])]), named: new Map(sub.named), inner: new Set([...query.inner, ...sub.inner]) });
+            Object.assign(query, { table: sub.table, connection: sub.connection, names: new Map([...(sub.names ?? []), ...(query.names ?? []), ...(label ? [[label, sub.table] as const] : [])]), named: new Map(sub.named), base: new Map(sub.named), inner: new Set([...query.inner, ...sub.inner]) });
             for (const c of sub.reads) query.reads.add(c);
             for (const [k, v] of sub.extra) query.extra.set(k, new Set([...(query.extra.get(k) ?? []), ...v]));
             continue;
@@ -3654,6 +3670,8 @@ export class Tracer {
     const [asked] = (/^(pluck|value|soleValue|valueOrFail)$/.test(name) || (NUMBER.has(name) && isString(given[0]))) && given[0] ? this.words(given[0], scope) : [];
     if (asked && query.table) {
       const refs = query.named?.get(asked) ?? [this.place(query, asked)].filter((x: Ref | null): x is Ref => x !== null);
+      const [by] = name === "pluck" && given[1] ? this.words(given[1], scope) : [], labels = by ? query.named?.get(by) ?? [this.place(query, by)].filter((x: Ref | null): x is Ref => x !== null) : [];
+      if (labels.length) return { is: "array", keys: null, items: new Map(), each: refs.length ? { is: "field", refs } : OTHER, labels };
       return refs.length ? { is: "field", refs } : OTHER;
     }
     return NUMBER.has(name) || ["count", "exists", "doesntExist"].includes(name) ? OTHER : result;
@@ -4092,7 +4110,7 @@ function fingerprint(value: Value, depth = 0): string | null {
   if (depth > 6) return null;
   switch (value.is) {
     case "other": return value.nothing ? "0" : value.unknown ? "??" : "?";
-    case "text": return JSON.stringify(value.value);
+    case "text": return JSON.stringify(value.value) + (value.refs ? `<${refsText(value.refs)}>` : "");
     case "number": return `n:${value.value}`;
     case "class": return `c:${value.klass}`;
     case "connection": return `db:${value.name}`;
@@ -4201,7 +4219,7 @@ function either(values: Value[]): Value {
   let unknown = false, anything = false;
   for (const value of values.flatMap((v) => (v.is === "either" ? v.options : [v]))) {
     if (value.is === "other") { unknown ||= !value.nothing; anything ||= Boolean(value.unknown); continue; }
-    if (value.is === "text" || value.is === "number") { const key = `${value.is}:${value.value}`; said ??= new Set(); if (!said.has(key)) { said.add(key); kept.push(value); } continue; }
+    if (value.is === "text" || value.is === "number") { const key = `${value.is}:${value.value}${value.is === "text" && value.refs ? refsText(value.refs) : ""}`; said ??= new Set(); if (!said.has(key)) { said.add(key); kept.push(value); } continue; }
     const at = kept.findIndex((k) => k === value || alike(k, value));
     if (at === -1) kept.push(value); else if (kept[at] !== value) kept[at] = blend(kept[at], value);
   }
@@ -4269,7 +4287,8 @@ function written(given: Value[]): Value {
   const count = Math.min(24, Math.max(1, ...forms.map((f) => f.length)));
   const all = [forms.map((f) => f.reduce((x, y) => (y.length > x.length ? y : x)))];
   if (count > 1) for (let i = 0; i < count; i++) all.push(forms.map((f) => f[i % f.length]));
-  return either([...new Set(all.map((p) => p.join("")))].map((value): Value => ({ is: "text", value })));
+  const from = merged(given), refs = from.is === "field" ? from.refs : undefined;
+  return either([...new Set(all.map((p) => p.join("")))].map((value): Value => (refs ? { is: "text", value, refs } : { is: "text", value })));
 }
 /** The table in "database.schema.table", without quotes. */
 const last = (name: string): string => name.replace(/\s+with\s*\(.*$/i, "").replace(/[[\]"`]/g, "").trim().split(".").at(-1)!;
@@ -4277,7 +4296,7 @@ const last = (name: string): string => name.replace(/\s+with\s*\(.*$/i, "").repl
  * loop would otherwise double the list every time, until the memory is full. */
 function merged(values: Value[]): Value {
   const refs = new Map<string, Ref>();
-  for (const v of values.flatMap((v) => (v.is === "either" ? v.options : [v]))) if (v.is === "field") for (const r of v.refs) refs.set(`${r.table}\u0001${r.column}`, r);
+  for (const v of values.flatMap((v) => (v.is === "either" ? v.options : [v]))) if (v.is === "field" || (v.is === "text" && v.refs)) for (const r of v.refs!) refs.set(`${r.table}\u0001${r.column}`, r);
   return refs.size ? { is: "field", refs: [...refs.values()] } : OTHER;
 }
 

@@ -1,0 +1,235 @@
+What Laravel 12.0.0 really did with this project, on SQLite in memory with PHP 8.3, recorded on 29 December 2026.
+Each part is one request: its address, the status, every SQL statement, and the beginning of the answer ("->").
+Savepoints of transactions are left out.
+
+## GET /api/pets?species=1&min_weight=1 => 200
+  select count(*) as aggregate from "pets" where "species_id" = ? and "weight" >= ? and "pets"."deleted_at" is null
+  select * from "pets" where "species_id" = ? and "weight" >= ? and "pets"."deleted_at" is null order by "name" asc limit 20 offset 0
+  select * from "owners" where "owners"."id" in (1) and "owners"."deleted_at" is null
+  select * from "branches" where "branches"."id" in (1)
+  select * from "species" where "species"."id" in (1)
+  -> {"data":[{"id":1,"name":"P1","species":"cat","owner":{"name":"O1","city":"C"}},{"id":2,"name":"P2","species":"cat","owner":{"name":"O1","city":"C"}}],"links":{"first":"http:\/\/localhost\/api\/pets?page=1","last":"http:\/\/localhost\/api\/pets?page=1","prev":null,"next":null},"meta":{"current_page":1,"from":1,"last_page":1,"links":[{"url":null,"label":"&laquo; Previous","active":false},{"url":"http:\/\/localhost\/api
+
+## GET /api/pets?young=1 => 200
+  select count(*) as aggregate from "pets" where "born_on" is not null and "pets"."deleted_at" is null
+  select * from "pets" where "born_on" is not null and "pets"."deleted_at" is null order by "born_on" desc limit 20 offset 0
+  select * from "owners" where "owners"."id" in (1) and "owners"."deleted_at" is null
+  select * from "branches" where "branches"."id" in (1)
+  select * from "species" where "species"."id" in (1)
+  -> {"data":[{"id":1,"name":"P1","species":"cat","owner":{"name":"O1","city":"C"}},{"id":2,"name":"P2","species":"cat","owner":{"name":"O1","city":"C"}}],"links":{"first":"http:\/\/localhost\/api\/pets?page=1","last":"http:\/\/localhost\/api\/pets?page=1","prev":null,"next":null},"meta":{"current_page":1,"from":1,"last_page":1,"links":[{"url":null,"label":"&laquo; Previous","active":false},{"url":"http:\/\/localhost\/api
+
+## GET /api/pets/search?q=1&branch=1 => 200
+  select "pets".*, (select count(*) from "visits" where "pets"."id" = "visits"."pet_id") as "visits_count" from "pets" where ("pets"."name" like ? or exists (select * from "owners" where "pets"."owner_id" = "owners"."id" and "phone" = ? and "owners"."deleted_at" is null)) and exists (select * from "owners" where "pets"."owner_id" = "owners"."id" and "branch_id" = ? and "owners"."deleted_at" is null) and "pets"."deleted_at" is null
+  -> [{"id":1,"owner_id":1,"species_id":1,"name":"P1","born_on":"2024-01-01","weight":3,"created_at":"(now)","updated_at":"(now)","deleted_at":null,"visits_count":2},{"id":2,"owner_id":1,"species_id":1,"name":"P2","born_on":"2024-01-01","weight":3,"created_at":"(now)","updated_at":"(now)","deleted_at":null,"visits_count":1}]
+
+## GET /api/pets/1 => 200
+  select * from "pets" where "id" = ? and "pets"."deleted_at" is null limit 1
+  select * from "visits" where "visits"."pet_id" in (1) and "status" = ? order by "starts_at" desc
+  select * from "treatments" where "treatments"."visit_id" in (1, 2)
+  select * from "medicines" where "medicines"."id" in (1)
+  select "medicines".*, "allergies"."pet_id" as "pivot_pet_id", "allergies"."medicine_id" as "pivot_medicine_id", "allergies"."severity" as "pivot_severity" from "medicines" inner join "allergies" on "medicines"."id" = "allergies"."medicine_id" where "allergies"."pet_id" in (1)
+  -> {"data":{"name":"P1","born_on":"2024-01-01","visits":[{"date":"2026-01-02","treatments":[]},{"date":"2026-01-01","treatments":[{"what":"d","medicine":"M","subtotal":40}]}],"allergies":[{"name":"M","severity":"x"}]}}
+
+## PUT /api/pets/1 => 200
+  select * from "pets" where "id" = ? and "pets"."deleted_at" is null limit 1
+  update "pets" set "name" = ?, "weight" = ?, "updated_at" = ? where "id" = ?
+  -> {"id":1,"name":"N","weight":4}
+
+## DELETE /api/pets/1 => 204
+  select * from "pets" where "id" = ? and "pets"."deleted_at" is null limit 1
+  select exists(select * from "visits" where "visits"."pet_id" = ? and "visits"."pet_id" is not null and "status" = ?) as "exists"
+  update "pets" set "deleted_at" = ?, "updated_at" = ? where "id" = ?
+  -> 
+
+## POST /api/pets/1/allergies => 200
+  select * from "pets" where "id" = ? and "pets"."deleted_at" is null limit 1
+  select * from "allergies" where "allergies"."pet_id" = ?
+  update "allergies" set "severity" = ? where "allergies"."pet_id" = ? and "medicine_id" in (?)
+  select "medicines"."name" from "medicines" inner join "allergies" on "medicines"."id" = "allergies"."medicine_id" where "allergies"."pet_id" = ?
+  -> ["M"]
+
+## GET /api/visits?vet=1&from=2020-01-01&to=2030-01-01 => 200
+  select "v"."id", "v"."starts_at", "p"."name" as "pet", "o"."name" as "owner", "vets"."name" as "vet", "i"."total" from "visits" as "v" inner join "pets" as "p" on "p"."id" = "v"."pet_id" inner join "owners" as "o" on "o"."id" = "p"."owner_id" left join "vets" on "vets"."id" = "v"."vet_id" left join "invoices" as "i" on "i"."visit_id" = "v"."id" and "i"."status" <> ? where "p"."deleted_at" is null and "v"."vet_id" = ? and "v"."starts_at" between ? and ? order by "v"."starts_at" asc
+  -> [{"id":1,"starts_at":"2026-01-01 10:00:00","pet":"P1","owner":"O1","vet":"V","total":5},{"id":2,"starts_at":"2026-01-02 10:00:00","pet":"P1","owner":"O1","vet":"V","total":null},{"id":3,"starts_at":"2026-01-03 10:00:00","pet":"P2","owner":"O1","vet":"V","total":null}]
+
+## POST /api/visits => 201
+  select count(*) as aggregate from "pets" where "id" = ? and "deleted_at" is null
+  select count(*) as aggregate from "vets" where "id" = ?
+  select exists(select * from "visits" where "vet_id" = ? and "starts_at" = ?) as "exists"
+  insert into "visits" ("pet_id", "vet_id", "starts_at", "reason", "status", "updated_at", "created_at") values (?, ?, ?, ?, ?, ?, ?)
+  select "id", "name" from "vets" where "vets"."id" in (1) and "active" = ?
+  -> {"pet_id":1,"vet_id":1,"starts_at":"2027-01-01T00:00:00.000000Z","reason":"r","status":"planned","updated_at":"(now)","created_at":"(now)","id":4,"vet":{"id":1,"name":"V"}}
+
+## POST /api/visits/3/finish => 200
+  select * from "visits" where "id" = ? limit 1
+  select * from "medicines" where "medicines"."id" = ? limit 1
+  update "medicines" set "stock" = "stock" - 1 where "id" = ?
+  insert into "stock_moves" ("medicine_id", "visit_id", "amount", "kind") values (?, ?, ?, ?)
+  insert into "treatments" ("medicine_id", "description", "quantity", "price", "visit_id") values (?, ?, ?, ?, ?)
+  update "visits" set "status" = ?, "updated_at" = ? where "id" = ?
+  insert into "invoices" ("number", "total", "status", "issued_on", "visit_id", "updated_at", "created_at") values (?, ?, ?, ?, ?, ?, ?)
+  -> {"number":"INV-3","total":2}
+
+## PATCH /api/visits/3 => 200
+  update "visits" set "starts_at" = ?, "vet_id" = ?, "updated_at" = ? where "visits"."id" = ? and "status" = ?
+  -> {"changed":1}
+
+## DELETE /api/visits/2 => 204
+  select * from "visits" where "id" = ? limit 1
+  delete from "invoices" where "invoices"."visit_id" = ? and "invoices"."visit_id" is not null
+  delete from "visits" where "id" = ?
+  -> 
+
+## GET /api/invoices?status=open&owner=1 => 200
+  select count(*) as aggregate from "invoices" inner join "visits" on "visits"."id" = "invoices"."visit_id" inner join "pets" on "pets"."id" = "visits"."pet_id" where "invoices"."status" in (?) and "pets"."owner_id" = ?
+  select "invoices"."id", "invoices"."number", "invoices"."total", "pets"."name" as "pet" from "invoices" inner join "visits" on "visits"."id" = "invoices"."visit_id" inner join "pets" on "pets"."id" = "visits"."pet_id" where "invoices"."status" in (?) and "pets"."owner_id" = ? order by "invoices"."issued_on" desc limit 15 offset 0
+  -> {"current_page":1,"data":[{"id":1,"number":"I","total":5,"pet":"P1"}],"first_page_url":"http:\/\/localhost\/api\/invoices?page=1","from":1,"last_page":1,"last_page_url":"http:\/\/localhost\/api\/invoices?page=1","links":[{"url":null,"label":"&laquo; Previous","active":false},{"url":"http:\/\/localhost\/api\/invoices?page=1","label":"1","active":true},{"url":null,"label":"Next &raquo;","active":false}],"next_page_url"
+
+## GET /api/invoices?sort=total => 200
+  select count(*) as aggregate from "invoices" inner join "visits" on "visits"."id" = "invoices"."visit_id" inner join "pets" on "pets"."id" = "visits"."pet_id"
+  select "invoices"."id", "invoices"."number", "invoices"."total", "pets"."name" as "pet" from "invoices" inner join "visits" on "visits"."id" = "invoices"."visit_id" inner join "pets" on "pets"."id" = "visits"."pet_id" order by "invoices"."total" desc limit 15 offset 0
+  -> {"current_page":1,"data":[{"id":1,"number":"I","total":5,"pet":"P1"}],"first_page_url":"http:\/\/localhost\/api\/invoices?page=1","from":1,"last_page":1,"last_page_url":"http:\/\/localhost\/api\/invoices?page=1","links":[{"url":null,"label":"&laquo; Previous","active":false},{"url":"http:\/\/localhost\/api\/invoices?page=1","label":"1","active":true},{"url":null,"label":"Next &raquo;","active":false}],"next_page_url"
+
+## GET /api/invoices/late => 200
+  select "id", "visit_id", "number", "total", "paid_total" from "invoices" where "paid_total" < "total" and "issued_on" < ? and exists (select * from "visits" where "invoices"."visit_id" = "visits"."id" and exists (select * from "pets" where "visits"."pet_id" = "pets"."id" and exists (select * from "owners" where "pets"."owner_id" = "owners"."id" and "email" is not null and "owners"."deleted_at" is null) and "pets"."deleted_at" is null))
+  select * from "visits" where "visits"."id" in (1)
+  select "id", "name" from "pets" where "pets"."id" in (1) and "pets"."deleted_at" is null
+  -> [{"id":1,"visit_id":1,"number":"I","total":5,"paid_total":0,"visit":{"id":1,"pet_id":1,"vet_id":1,"starts_at":"2026-01-01T10:00:00.000000Z","status":"done","reason":null,"notes":null,"created_at":"(now)","updated_at":"(now)","pet":{"id":1,"name":"P1"}}}]
+
+## POST /api/invoices/1/pay => 200
+  select * from "invoices" where "id" = ? limit 1
+  insert into "payments" ("amount", "method", "invoice_id", "updated_at", "created_at") values (?, ?, ?, ?, ?)
+  update "invoices" set "paid_total" = "paid_total" + 9, "updated_at" = ? where "id" = ?
+  update "invoices" set "status" = ?, "updated_at" = ? where "id" = ?
+  select sum("amount") as aggregate from "payments" where "payments"."invoice_id" = ? and "payments"."invoice_id" is not null
+  -> 10
+
+## GET /api/reports/income?city=C => 200
+  with paid as (
+                    select p.invoice_id, sum(p.amount) as amount from payments p group by p.invoice_id
+                )
+                select b.name, sum(paid.amount) as income
+                from paid
+                join invoices i on i.id = paid.invoice_id
+                join visits v on v.id = i.visit_id
+                join vets t on t.id = v.vet_id
+                join branches b on b.id = t.branch_id
+                where i.status <> ? and b.city = ? group by b.name
+  -> [{"name":"B","income":1}]
+
+## GET /api/reports/medicines => 200
+  select medicines.name, suppliers.name as supplier, sum(treatments.quantity) as used, sum(treatments.quantity * treatments.price) as income from "treatments" inner join "medicines" on "medicines"."id" = "treatments"."medicine_id" inner join "suppliers" on "suppliers"."id" = "medicines"."supplier_id" where medicines.stock > ? group by "medicines"."name", "suppliers"."name" having sum(treatments.quantity) > 10 order by used desc
+  -> [{"name":"M","supplier":"S","used":20,"income":40}]
+
+## GET /api/reports/vets => 200
+  select "vets"."name", "done"."amount", (select "name" from "branches" where "branches"."id" = "vets"."branch_id") as "branch" from "vets" inner join (select "vet_id", count(*) as amount from "visits" where "status" = ? group by "vet_id") as "done" on "done"."vet_id" = "vets"."id" where "active" = ?
+  -> [{"name":"V","amount":2,"branch":"B"}]
+
+## GET /api/reports/branches => 200
+  select "branches".*, (select count(*) from "owners" where "branches"."id" = "owners"."branch_id" and "owners"."deleted_at" is null) as "owners_count", (select count(*) from "pets" inner join "owners" on "owners"."id" = "pets"."owner_id" where "branches"."id" = "owners"."branch_id" and exists (select * from "species" where "pets"."species_id" = "species"."id" and "name" = ?) and "pets"."deleted_at" is null and "owners"."deleted_at" is null) as "cats", (select sum("vets"."active") from "vets" where "branches"."id" = "vets"."branch_id" and "active" = ?) as "active_vets" from "branches" order by "name" asc
+  -> [{"id":1,"name":"B","city":"C","created_at":"(now)","updated_at":"(now)","owners_count":2,"cats":2,"active_vets":1}]
+
+## GET /api/reports/contacts => 200
+  select * from (select "name", "email" from "suppliers") union select * from (select "name", "email" from "owners" where "deleted_at" is null) order by "name" asc
+  -> [{"name":"O1","email":"o1@x"},{"name":"O2","email":"o2@x"},{"name":"S","email":"s@x"}]
+
+## GET /api/reports/shortages => 200
+  select * from "medicines" where "stock" < ?
+  select * from "suppliers" where "suppliers"."id" in (1)
+  -> {"S":["M"]}
+
+## POST /api/owners => 201
+  select count(*) as aggregate from "owners" where "email" = ?
+  select count(*) as aggregate from "branches" where "id" = ?
+  insert into "owners" ("name", "email", "branch_id", "updated_at", "created_at") values (?, ?, ?, ?, ?)
+  insert into "pets" ("name", "species_id", "owner_id", "updated_at", "created_at") values (?, ?, ?, ?, ?)
+  select * from "pets" where "pets"."owner_id" in (3) and "pets"."deleted_at" is null
+  -> {"name":"n","email":"z@z.id","branch_id":1,"updated_at":"(now)","created_at":"(now)","id":3,"pets":[{"id":3,"owner_id":3,"species_id":1,"name":"q","born_on":null,"weight":null,"created_at":"(now)","updated_at":"(now)","deleted_at":null}]}
+
+## PUT /api/owners/1 => 200
+  select * from "owners" where "id" = ? and "owners"."deleted_at" is null limit 1
+  select count(*) as aggregate from "owners" where "email" = ? and "id" <> ?
+  update "owners" set "email" = ?, "phone" = ?, "updated_at" = ? where "id" = ?
+  -> {"ok":true}
+
+## GET /api/owners/1/pets => 200
+  select * from "owners" where "id" = ? and "owners"."deleted_at" is null limit 1
+  select * from "pets" where "pets"."owner_id" = ? and "pets"."owner_id" is not null and "pets"."deleted_at" is null
+  select "visits".* from "visits" inner join (select MAX("visits"."id") as "id_aggregate", min("visits"."starts_at") as "starts_at_aggregate", "visits"."pet_id" from "visits" inner join (select MAX("visits"."starts_at") as "starts_at_aggregate", "visits"."pet_id" from "visits" where "visits"."pet_id" in (1, 2) group by "visits"."pet_id") as "latestOfMany" on "latestOfMany"."starts_at_aggregate" = "visits"."starts_at" and "latestOfMany"."pet_id" = "visits"."pet_id" group by "visits"."pet_id") as "latestOfMany" on "latestOfMany"."id_aggregate" = "visits"."id" and "latestOfMany"."starts_at_aggregate" = "visits"."starts_at" and "latestOfMany"."pet_id" = "visits"."pet_id"
+  -> [{"name":"P1","last":"2026-01-02T10:00:00.000000Z"},{"name":"P2","last":"2026-01-03T10:00:00.000000Z"}]
+
+## POST /api/owners/1/merge => 200
+  select * from "owners" where "id" = ? and "owners"."deleted_at" is null limit 1
+  select * from "owners" where "owners"."id" = ? and "owners"."deleted_at" is null limit 1
+  update "pets" set "owner_id" = ? where "owner_id" = ?
+  update "owners" set "deleted_at" = ?, "updated_at" = ? where "id" = ?
+  -> {"id":2,"name":"O2"}
+
+## GET /api/board/busy => 200
+  select "vets"."name", "load"."amount", "load"."latest" from (select vet_id, count(*) as amount, max(starts_at) as latest from "visits" group by "vet_id") as "load" inner join "vets" on "vets"."id" = "load"."vet_id" where "load"."amount" > ?
+  -> [{"name":"V","amount":3,"latest":"2026-01-03 10:00:00"}]
+
+## GET /api/board/owners?full=1&contact=1 => 200
+  select "owners".*, (select count(*) from "pets" where "owners"."id" = "pets"."owner_id" and "pets"."deleted_at" is null) as "pets_count" from "owners" where "id" in (select "owner_id" from "pets" where "weight" > ? and "pets"."deleted_at" is null) and "owners"."deleted_at" is null order by (select "starts_at" from "visits" inner join "pets" on "pets"."id" = "visits"."pet_id" where "pets"."owner_id" = "owners"."id" order by "starts_at" desc limit 1) desc
+  select * from "branches" where "branches"."id" in (1)
+  -> {"data":[{"id":1,"email":"o1@x","phone":"1","pets":2,"branch":"B"}]}
+
+## GET /api/board/filter?status=done&species=1 => 200
+  select "reason", "id" from "visits" where "status" = ? and exists (select * from "pets" where "visits"."pet_id" = "pets"."id" and "species_id" = ? and "pets"."deleted_at" is null)
+  -> {"1":null,"2":null}
+
+## GET /api/board/agenda?user_type=vet&id=1 => 200
+  select * from "visits" where "vet_id" = ? and "starts_at" >= ? and "starts_at" < ?
+  -> []
+
+## GET /api/board/agenda?id=1 => 200
+  select * from "visits" where exists (select * from "pets" where "visits"."pet_id" = "pets"."id" and "owner_id" = ? and "pets"."deleted_at" is null) and "starts_at" >= ? and "starts_at" < ?
+  -> []
+
+## POST /api/board/restock => 200
+  select exists(select * from "medicines" where ("name" = ?)) as "exists"
+  update "medicines" set "stock" = ?, "unit_price" = ?, "supplier_id" = ? where "rowid" in (select "medicines"."rowid" from "medicines" where ("name" = ?) limit 1)
+  select exists(select * from "medicines" where ("name" = ?)) as "exists"
+  insert into "medicines" ("name", "stock", "unit_price", "supplier_id") values (?, ?, ?, ?)
+  select count(*) as aggregate from "medicines" where "stock" < ?
+  -> 0
+
+## POST /api/board/void/1 => 200
+  update invoices set status = ? where visit_id in (select id from visits where status = ? and vet_id = ?)
+  -> 0
+
+## GET /api/board/ages => 200
+  select "s"."name" as "kind", avg(pets.weight) as average, min(pets.born_on) as oldest from "pets" inner join "species" as "s" on "s"."id" = "pets"."species_id" where "pets"."deleted_at" is null group by "s"."name" having "average" > ? order by "kind" asc
+  -> [{"kind":"cat","average":30,"oldest":"2024-01-01"}]
+
+## GET /api/board/debts => 200
+  select * from "owners" where exists (select * from "pets" where "owners"."id" = "pets"."owner_id" and exists (select * from "visits" where "pets"."id" = "visits"."pet_id" and exists (select * from "invoices" where "visits"."id" = "invoices"."visit_id" and "paid_total" < "total")) and "pets"."deleted_at" is null) and "owners"."deleted_at" is null
+  select * from "invoices" where "paid_total" < "total" and exists (select * from "visits" where "invoices"."visit_id" = "visits"."id" and exists (select * from "pets" where "visits"."pet_id" = "pets"."id" and "owner_id" = ? and "pets"."deleted_at" is null))
+  -> [{"owner":"O1","open":5}]
+
+## POST /api/board/expire => 200
+  select * from "visits" where "status" = ? and "starts_at" < ? order by "id" asc limit 100
+  update "visits" set "status" = ?, "notes" = ?, "updated_at" = ? where "id" = ?
+  -> {"done":1}
+
+## GET /api/board/vets/1 => 200
+  select * from "vets" where "id" = ? and "active" = ? limit 1
+  select "id", (select count(*) from "visits" where "vets"."id" = "visits"."vet_id" and "status" = ?) as "done" from "vets" where "vets"."id" in (1)
+  select * from "branches" where "branches"."id" in (1)
+  select "id", "pet_id", "vet_id" from "visits" where "visits"."vet_id" in (1)
+  select "id", "name" from "pets" where "pets"."id" in (1, 2) and "pets"."deleted_at" is null
+  -> {"id":1,"branch_id":1,"name":"V","active":1,"done":2,"branch":{"id":1,"name":"B","city":"C","created_at":"(now)","updated_at":"(now)"},"visits":[{"id":1,"pet_id":1,"vet_id":1,"pet":{"id":1,"name":"P1"}},{"id":2,"pet_id":1,"vet_id":1,"pet":{"id":1,"name":"P1"}},{"id":3,"pet_id":2,"vet_id":1,"pet":{"id":2,"name":"P2"}}]}
+
+## PUT /api/board/pets/1/allergies => 200
+  select * from "pets" where "id" = ? and "pets"."deleted_at" is null limit 1
+  select * from "allergies" where "allergies"."pet_id" = ?
+  delete from "allergies" where "allergies"."pet_id" = ? and "allergies"."medicine_id" in (?)
+  select "medicines".*, "allergies"."pet_id" as "pivot_pet_id", "allergies"."medicine_id" as "pivot_medicine_id", "allergies"."severity" as "pivot_severity" from "medicines" inner join "allergies" on "medicines"."id" = "allergies"."medicine_id" where "allergies"."pet_id" in (1)
+  -> []
+
+## PUT /api/board/pets/1/allergies => 200
+  select * from "pets" where "id" = ? and "pets"."deleted_at" is null limit 1
+  select * from "allergies" where "allergies"."pet_id" = ?
+  select "medicines".*, "allergies"."pet_id" as "pivot_pet_id", "allergies"."medicine_id" as "pivot_medicine_id", "allergies"."severity" as "pivot_severity" from "medicines" inner join "allergies" on "medicines"."id" = "allergies"."medicine_id" where "allergies"."pet_id" in (1)
+  select * from "suppliers" where "suppliers"."id" in (1)
+  -> ["M (S)"]
