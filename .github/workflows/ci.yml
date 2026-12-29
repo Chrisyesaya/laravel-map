@@ -5,12 +5,13 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+  workflow_call: # publish.yml runs all of this first
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -112,18 +113,16 @@ jobs:
         run: |
           system=$([ "$RUNNER_OS" = Windows ] && echo win32-x64-archive || echo linux-x64)
           curl -fsSL --retry 3 -o code.archive "https://update.code.visualstudio.com/${{ matrix.vscode }}/$system/stable"
-          mkdir code packaged
+          mkdir code
           if [ "$RUNNER_OS" = Windows ]; then # its own tar also reads zip files
             /c/Windows/System32/tar.exe -xf code.archive -C code
-            /c/Windows/System32/tar.exe -xf laravel-map.vsix -C packaged
           else
             tar -xzf code.archive -C code --strip-components 1
-            unzip -q laravel-map.vsix -d packaged
           fi
-      - name: Test the packaged extension
+      - name: Install the package in an empty VS Code and test it there
         run: |
-          if [ "$RUNNER_OS" = Windows ]; then VSCODE_PATH="$PWD/code/Code.exe" node vscode/test/start.mjs packaged/extension
-          else VSCODE_PATH="$PWD/code/code" xvfb-run -a node vscode/test/start.mjs packaged/extension; fi
+          if [ "$RUNNER_OS" = Windows ]; then VSCODE_PATH="$PWD/code/Code.exe" node vscode/test/start.mjs laravel-map.vsix
+          else VSCODE_PATH="$PWD/code/code" xvfb-run -a node vscode/test/start.mjs laravel-map.vsix; fi
 
   action:
     name: Action for pull requests

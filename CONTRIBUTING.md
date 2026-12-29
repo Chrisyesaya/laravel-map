@@ -36,8 +36,21 @@ Never use code, names or data of a company or a private project, also not in an 
 
 ## Releases
 
-Set the same version in `package.json` and `vscode/package.json`, move the notes in `CHANGELOG.md` below that version,
-wait for CI on `main`, and attach the `laravel-map.vsix` that CI has built and tested to a new GitHub release.
+Only the owner does this. `.github/workflows/publish.yml` starts when a tag such as `v1.0.0` is pushed, which also happens
+when a release with a new tag is published on GitHub. It checks that the tag fits the version, runs all of CI, and sends the
+very file that was tested to the Marketplace. No token is stored: the Marketplace trusts this workflow.
+
+Once, on <https://marketplace.visualstudio.com/manage>, for the publisher `chrisyesaya`: **Trusted Publishing**, **Create**.
+
+| | |
+|---|---|
+| Repository owner | `Chrisyesaya` |
+| Repository | `laravel-map` |
+| Workflow | `publish.yml` |
+| Environment | `marketplace` |
+
+For each version: raise it in `package.json`, `package-lock.json` and `vscode/package.json`, write both changelogs, merge, and tag that commit of `main`.
+A version number can be used once.
 
 The command line is ready for npm: `npm pack` makes the package, and CI installs it in an empty folder. `"private": true` in
 `package.json` keeps it from being published by accident. Take that line out only for the release that should go there.
