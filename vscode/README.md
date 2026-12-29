@@ -41,7 +41,7 @@ The map comes from reading code, not from running it, so **it can be incomplete*
 - Names of tables, columns or classes that are chosen while the application runs. These steps say **Not certain**.
 - Code in `vendor`, apart from a [list of packages](https://github.com/Chrisyesaya/laravel-map#what-it-understands). Filament, and the actions of Livewire components, are not followed.
 - What is in the answer, when rows are regrouped or rebuilt on the way.
-- Stored procedures and triggers.
+- Procedures and triggers that only exist on the server. Those that a migration makes are followed.
 - Which branch a request takes. An API lists the tables of all of them.
 
 A large project can take minutes and a few gigabytes of memory. The side bar counts the APIs, and **Stop Reading** ends it. [How well it works](https://github.com/Chrisyesaya/laravel-map#how-well-it-works) has numbers for real projects.

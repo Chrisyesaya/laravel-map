@@ -8,7 +8,7 @@ const EXACT = {
   Calls: "Panggil", Job: "Job", Event: "Event", Observer: "Observer", Message: "Pesan", "Other service": "Layanan lain", Stop: "Berhenti", Answer: "Jawab", Leave: "Keluar", "Not certain": "Belum pasti", Note: "Catatan",
   "Tables and columns": "Tabel dan kolom", Steps: "Langkah", Reads: "Dibaca", Changes: "Diubah", "Answers with": "Dikirim", Deletes: "Dihapus", rows: "baris", "rows, without naming a column": "baris, tanpa menyebut kolom",
   reads: "baca", changes: "ubah", read: "dibaca", changed: "diubah", "in the answer": "dikirim", then: "maka", "inside the transaction": "di dalam transaksi", "each time": "tiap putaran",
-  "Changes nothing.": "Tidak mengubah apa pun.", "Adds to a table that the project does not name.": "Menambah ke tabel yang tidak disebut di proyek.",
+  "Changes nothing.": "Tidak mengubah apa pun.", "No change was found, but not everything here is certain.": "Tidak ditemukan perubahan, tapi tidak semua bagian di sini pasti.", "Adds to a table that the project does not name.": "Menambah ke tabel yang tidak disebut di proyek.",
   "Nothing was found in the method itself.": "Tidak ada yang ditemukan di method-nya sendiri.", "Nothing was found in this API.": "Tidak ada yang ditemukan di API ini.",
   "No API was found.": "Tidak ada API yang ditemukan.", "No table was found in this project.": "Tidak ada tabel yang ditemukan di proyek ini.", "This API uses no table that is known.": "API ini tidak memakai tabel yang dikenal.",
   "Show all tables": "Tampilkan semua tabel", "Show all columns": "Tampilkan semua kolom", Fit: "Paskan", "Full screen": "Layar penuh", "Exit full screen": "Keluar dari layar penuh", "← Back": "← Kembali",
@@ -59,6 +59,8 @@ const CHOSEN = {
 };
 const COUNTED = { table: "tabel", place: "bagian", step: "langkah", API: "API", "other API": "API lain", method: "method", column: "kolom", reference: "rujukan" };
 
+const KEPT = { trigger: "Trigger", procedure: "Procedure", function: "Function" };
+
 /** Sentences with something in them, from the longest to the shortest. $1 is put in as it is, and *1 is translated in turn. */
 const PATTERNS = [
   // the page and the extension
@@ -88,6 +90,8 @@ const PATTERNS = [
   [/^Add to (.+)$/, "Tambah ke $1"], [/^Add (?:an? )?(.+)$/, "Tambah $1"], [/^Save whether the address of the (.+) is confirmed$/, "Simpan apakah alamat $1 sudah dikonfirmasi"], [/^Save the (.+)$/, "Simpan $1"],
   [/^(Raise|Lower) a number of (?:the )?(.+)$/, (m, up, of) => `${up === "Raise" ? "Naikkan" : "Turunkan"} sebuah angka di ${of}`], [/^Raise or lower numbers of (.+)$/, "Naikkan atau turunkan angka di $1"], [/^Raise (\S+) of (?:the )?(.+)$/, "Naikkan $1 di $2"], [/^Lower (\S+) of (?:the )?(.+)$/, "Turunkan $1 di $2"],
   [/^Change (?:the )?(.+)$/, "Ubah $1"], [/^Restore (?:the )?(.+)$/, "Pulihkan $1"], [/^Mark (?:the )?(.+) as deleted$/, "Tandai $1 sebagai terhapus"], [/^Delete from (.+)$/, "Hapus dari $1"], [/^Delete (?:the )?(.+)$/, "Hapus $1"],
+  [/^The view (\S+) reads (.+)$/, "View $1 membaca $2"], [/^The (trigger|procedure|function) (\S+) uses (.+)$/, (m, kind, name, table) => `${KEPT[kind]} ${name} memakai ${table}`], [/^The (trigger|procedure|function) (\S+) runs here, and not all of its SQL can be read$/, (m, kind, name) => `${KEPT[kind]} ${name} berjalan di sini, dan tidak semua SQL-nya bisa dibaca`],
+  [/^The procedure (\S+) runs in the database, and its code is not in the migrations$/, "Procedure $1 berjalan di database, dan kodenya tidak ada di migration"], [/^Run ([^]+) in the database$/, "Jalankan $1 di database"],
   [/^The database also deletes its (.+)$/, "Database ikut menghapus $1 miliknya"], [/^The database empties (\S+) of its (.+)$/, "Database mengosongkan $1 di $2 miliknya"],
   [/^Answer (\d+), without content$/, "Jawab $1, tanpa isi"], [/^Answer with ([^]+)$/, "Jawab dengan $1"], [/^Answer from (.+)$/, "Jawab dari $1"], [/^Answer ([^]+)$/, "Jawab $1"], [/^Stop with ([^]+)$/, "Berhenti dengan $1"], [/^Throw ([^]+)$/, "Lempar $1"],
   [/^from ([\w]+\(\))$/, "dari $1"], [/^with a page$/, "dengan halaman"], [/^with ([^]+)$/, "dengan $1"], [/^(\d+), without content$/, "$1, tanpa isi"], [/^from the page$/, "dari halaman"],

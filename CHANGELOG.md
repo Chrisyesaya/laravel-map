@@ -10,6 +10,19 @@ projects, then five more, and then four. The first list below was completed by c
 - In a narrow panel of VS Code, the steps of a long API lay over the diagram and over *Show all tables*.
 - In a panel of 960 to 1100 pixels, the map took only a little more than half of the height.
 
+Found by asking, for some 110 ways to write a query or an answer, whether the map leaves something out in silence:
+
+- A column that is chosen while the application runs, as in `orderBy($request->sort)`, now says *Not certain*. A rule such
+  as `in:title,views` or `Rule::in([...])` makes the choices known, and they are listed instead.
+- Views, triggers, procedures and functions that a migration makes are followed. `EXEC` and `CALL` of any other procedure
+  say *Not certain* with its name, also behind `SET NOCOUNT ON`.
+- `call_user_func()` with a method that is chosen while running, `setTable()` on a new model, a base controller of a
+  package, and `setting()` were passed over.
+- Missing under *In the answer*: the keys of `mapWithKeys()`, `stdClass`, public properties and `jsonSerialize()` of an
+  object, `json_encode()`, `$total += ...`, `echo` and `fputcsv()` in a streamed answer, both halves of `partition()`,
+  `setRelation()`, a value that is put on a row under a new name, and texts with a column in a page.
+- `{post:slug}` in an address reaches `resolveRouteBinding()` of the model, and texts in `config/` are read.
+
 Found with a clinic of 36 APIs that are easy to misread (`test/clinic`), by comparing the map with the SQL and the answers
 of Laravel 12 itself:
 

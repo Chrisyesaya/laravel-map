@@ -18,6 +18,7 @@ There is no build step for the reader: Node runs the TypeScript as it is.
 | `src/schema.ts` | Tables from migrations, models with their relations, routes |
 | `src/flow.ts` | Follows the code behind a route and notes the steps |
 | `src/sql.ts` | Reads tables and columns from SQL |
+| `src/stored.ts` | Reads views, triggers and procedures that migrations make |
 | `src/analyze.ts` | Everything as one plain structure, which `--json` prints |
 | `src/compare.ts` | What is different between two folders of a project |
 | `page/` | The page, also inside VS Code |

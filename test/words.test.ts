@@ -50,6 +50,12 @@ test("names stay, and what is said about them is translated", () => {
     ["users has no column nick according to the migrations, but of profiles, members and 3 more", "users tidak punya kolom nick menurut migration, tapi ada di profiles, members dan 3 lainnya"],
     ["The column is chosen while running; at most id, name", "Kolomnya dipilih saat berjalan; paling banyak id, name"],
     ["$price$1 is not a column of orders, a relation or an accessor", "$price$1 bukan kolom orders, bukan relasi, dan bukan accessor"],
+    ["The view v_posts reads posts", "View v_posts membaca posts"],
+    ["The trigger t uses logs", "Trigger t memakai logs"],
+    ["The procedure p runs here, and not all of its SQL can be read", "Procedure p berjalan di sini, dan tidak semua SQL-nya bisa dibaca"],
+    ["The procedure sp_x runs in the database, and its code is not in the migrations", "Procedure sp_x berjalan di database, dan kodenya tidak ada di migration"],
+    ["Run sp_x in the database", "Jalankan sp_x di database"],
+    ["A column of posts is chosen while running: $request->sort", "Sebuah kolom posts dipilih saat berjalan: $request->sort"],
     ["1 place is not certain", "1 bagian belum pasti"],
   ]) assert.equal(say(english), indonesian);
   assert.equal(say("SomethingNew() of a later version"), "SomethingNew() of a later version");
