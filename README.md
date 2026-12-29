@@ -47,6 +47,7 @@ Open /home/you/laravel-map/shop.html
 |---|---|
 | `--out`, `-o` | Where to write the page |
 | `--name` | The name of the project in the page |
+| `--lang id` | Begin the page in Bahasa Indonesia. The page itself has the choice too, next to English |
 | `--links` | Let file names open in VS Code. This writes the full path of the folder into the page |
 | `--no-steps` | Leaves the steps out of the JSON: only tables, columns and doubts. For a large project that is a small part of it |
 | `--against` | Compare with the same project in another folder, see below |

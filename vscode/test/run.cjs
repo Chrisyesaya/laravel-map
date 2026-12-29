@@ -163,6 +163,20 @@ const tests = {
       assert.equal(map.shown.table, wanted);
     }
   },
+  async "the language can be changed, and the map stays where it was"(map) {
+    const setting = vscode.workspace.getConfiguration("laravelMap"), lens = () => map.provideCodeLenses(document)[0].command.title, old = map.result, { shown } = map;
+    const document = await vscode.workspace.openTextDocument(join(map.root, map.result.apis.find((a) => a.target).target.file));
+    assert.match(lens(), /uses \d+ table/);
+    await setting.update("language", "id", vscode.ConfigurationTarget.Global);
+    await until("Indonesian", () => /memakai \d+ tabel/.test(lens()));
+    assert.match(map.panel.webview.html, /<html lang="id">/);
+    await until("the same place", () => map.ready);
+    assert.deepEqual(map.shown, shown);
+    assert.equal(map.result, old); // nothing was read again
+    await setting.update("language", undefined, vscode.ConfigurationTarget.Global);
+    await until("English", () => /uses \d+ table/.test(lens()));
+    await until("the page", () => map.ready);
+  },
   async "a closed map can be opened again"(map) {
     map.panel.dispose();
     await until("closed", () => !map.panel);

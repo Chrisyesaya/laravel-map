@@ -192,6 +192,7 @@ Found in Koel, Monica, BookStack, Crater and Firefly III:
 
 ### Added
 
+- The extension and the page in Bahasa Indonesia, next to English. In VS Code: the globe above the lists, or the setting `laravelMap.language`. In a saved page: Language on the left. On the command line: `--lang id`. What `--json` and `--against` print stays in English.
 - Each step that asks the database shows its query, as it is written in the PHP. It is in `--json` too, as `code`.
 - An API begins with **Tables and columns**: what it reads, changes, deletes and answers with, table by table.
 - The steps and the diagram are drawn anew, with less around the text. In the diagram, R, W and S each have their own place, so that a

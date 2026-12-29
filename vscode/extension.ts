@@ -4,6 +4,7 @@ import { existsSync, readdirSync } from "node:fs";
 import { basename, isAbsolute, join, relative, resolve } from "node:path";
 import { Worker } from "node:worker_threads";
 import type { Api, Result } from "../src/analyze.ts";
+import { many, say, speak, spoken } from "../page/words.js";
 import { page } from "../src/page.ts";
 import type { Told } from "./worker.ts";
 
@@ -11,9 +12,10 @@ import type { Told } from "./worker.ts";
 type Place = { api: string } | { table: string } | { diagram: true };
 type Item = { kind: "group"; name: string; apis: Api[] } | { kind: "api"; api: Api; group: string } | { kind: "table"; table: Result["tables"][number]; uses: number };
 
-const many = (n: number, one: string): string => `${n} ${n === 1 ? one : `${one}s`}`;
 const own = (api: Api): Api["tables"] => api.tables.filter((t) => !t.middleware);
 const isLaravel = (folder: string): boolean => existsSync(join(folder, "composer.json")) && existsSync(join(folder, "routes"));
+
+const STOPPED = "Reading was stopped. This is the map from before it. Changes are not read until you choose Read Project Again.";
 
 /** Laravel projects in the open folders, or one level below, such as "backend" next to "frontend". */
 function findProjects(): string[] {
@@ -32,9 +34,10 @@ function findProjects(): string[] {
 const addsUnnamed = (steps: Api["steps"]): boolean => steps.some((s) => (s.kind === "create" && !s.table) || addsUnnamed(s.steps ?? []));
 
 function summary(api: Api): string {
-  const changed = own(api).filter((t) => t.write.length || t.actions.includes("delete")).map((t) => t.name);
-  const names = changed.length > 2 ? many(changed.length, "table") : changed.join(" and ");
-  return `${changed.length ? `changes ${names}, ` : addsUnnamed(api.steps) ? "adds to a table without a known name, " : ""}uses ${many(own(api).length, "table")}`;
+  const changed = own(api).filter((t) => t.write.length || t.actions.includes("delete")).map((t) => t.name), indonesian = spoken() === "id";
+  const names = changed.length > 2 ? many(changed.length, "table") : changed.join(indonesian ? " dan " : " and ");
+  const first = changed.length ? `${indonesian ? "mengubah" : "changes"} ${names}, ` : addsUnnamed(api.steps) ? say("adds to a table without a known name, ") : "";
+  return `${first}${indonesian ? "memakai" : "uses"} ${many(own(api).length, "table")}`;
 }
 
 class Tree implements vscode.TreeDataProvider<Item> {
@@ -61,7 +64,7 @@ class Tree implements vscode.TreeDataProvider<Item> {
 
   getTreeItem(item: Item): vscode.TreeItem {
     if (item.kind === "group") {
-      const node = new vscode.TreeItem(item.name, vscode.TreeItemCollapsibleState.Collapsed);
+      const node = new vscode.TreeItem(say(item.name), vscode.TreeItemCollapsibleState.Collapsed);
       node.id = `group ${item.name}`;
       node.description = String(item.apis.length);
       return node;
@@ -69,11 +72,11 @@ class Tree implements vscode.TreeDataProvider<Item> {
     const place: Place = item.kind === "api" ? { api: item.api.id } : { table: item.table.name };
     const node = new vscode.TreeItem(item.kind === "api" ? item.api.id : item.table.name);
     node.id = item.kind === "api" ? `api ${item.api.id}` : `table ${item.table.name}`;
-    node.command = { command: "laravelMap.open", title: "Open Map", arguments: [place] };
+    node.command = { command: "laravelMap.open", title: say("Open Map"), arguments: [place] };
     if (item.kind === "api") {
       const writes = own(item.api).some((t) => t.write.length || t.actions.includes("delete")) || addsUnnamed(item.api.steps);
       node.iconPath = new vscode.ThemeIcon(writes ? "edit" : "eye");
-      node.description = item.api.unsure ? "partly uncertain" : "";
+      node.description = item.api.unsure ? say("partly uncertain") : "";
       node.tooltip = `${item.api.id}\n${item.api.handler}\n${summary(item.api)}`;
     } else {
       node.iconPath = new vscode.ThemeIcon("table");
@@ -137,17 +140,17 @@ export class LaravelMap implements vscode.CodeLensProvider, vscode.Disposable {
     this.stop();
     this.stopped = true;
     if (!this.result) await this.state("stopped"); // what was read before stays
-    this.apiView.message = this.result ? "Reading was stopped. This is the map from before it. Changes are not read until you choose Read Project Again." : undefined;
+    this.apiView.message = this.result ? say(STOPPED) : undefined;
   }
 
-  progress(done: number, all: number): void { this.apiView.message = `Reading ${basename(this.root!)}: ${done} of ${many(all, "API")}`; }
+  progress(done: number, all: number): void { this.apiView.message = say(`Reading ${basename(this.root!)}: ${done} of ${all} ${all === 1 ? "API" : "APIs"}`); }
 
   /** Reads the project. After a change, following the APIs is left out when it changed nothing that they are made from. */
   async read(changed = false): Promise<void> {
     if (!this.root) return;
     this.stop();
     this.stopped = false;
-    if (!this.result) { await this.state("reading"); this.apiView.message = `Reading ${basename(this.root)}`; }
+    if (!this.result) { await this.state("reading"); this.apiView.message = say(`Reading ${basename(this.root)}`); }
     this.stop(); // another reading may have begun meanwhile
     const root = this.root, begin = Date.now();
     // Most of what the reading makes is thrown away at once. With more room for that, a very large project takes a fifth less time.
@@ -167,14 +170,14 @@ export class LaravelMap implements vscode.CodeLensProvider, vscode.Disposable {
       this.error = (error as Error).message;
       this.log.appendLine(this.error);
       if (!this.result) await this.state("failed"); // what was read before stays
-      this.apiView.message = this.result ? "The last change could not be read. This is the map from before it." : undefined;
+      this.apiView.message = this.result ? say("The last change could not be read. This is the map from before it.") : undefined;
       if (this.again) void this.read(true);
       return;
     }
     if (!told || this.worker !== worker) return;
     this.busy(null);
     this.error = null;
-    if ("same" in told) { this.say(this.result!); if (this.again) void this.read(true); return; }
+    if ("same" in told) { this.tell(this.result!); if (this.again) void this.read(true); return; }
     const { result } = told;
     this.digest = told.digest;
     this.result = result;
@@ -194,15 +197,15 @@ export class LaravelMap implements vscode.CodeLensProvider, vscode.Disposable {
     const uses = (name: string) => result.apis.filter((a) => own(a).some((t) => t.name === name)).length;
     this.tables.set(result.tables.map((table) => ({ kind: "table" as const, table, uses: uses(table.name) })).sort((a, b) => b.uses - a.uses || a.table.name.localeCompare(b.table.name)));
     this.apiView.description = result.project;
-    this.say(result);
+    this.tell(result);
     this.lensesChanged.fire();
     if (this.panel) this.render();
   }
 
   /** The line above the list. */
-  private say(result: Result): void {
+  private tell(result: Result): void {
     const { length } = result.problems;
-    this.apiView.message = length ? `${many(length, "place")} could not be read. See Output, Laravel Map.` : result.apis.length ? undefined : "No API was found in the routes folder.";
+    this.apiView.message = length ? say(`${length} ${length === 1 ? "place" : "places"} could not be read. See Output, Laravel Map.`) : result.apis.length ? undefined : say("No API was found in the routes folder.");
   }
 
   /** A file was saved here, or changed by another program, such as a switch to another branch. */
@@ -236,15 +239,15 @@ export class LaravelMap implements vscode.CodeLensProvider, vscode.Disposable {
 
   /** Why there is no map yet, with the way to get one. */
   private async explain(): Promise<void> {
-    if (!this.root) { void vscode.window.showInformationMessage("No Laravel project is open."); return; }
-    if (this.worker) { void vscode.window.showInformationMessage("The project is still being read. The side bar of Laravel Map shows how far it is."); return; }
-    const read = "Read Project";
-    if (await vscode.window.showInformationMessage(this.stopped ? "Reading was stopped, so there is no map yet." : "The project could not be read. See Output, Laravel Map.", read) === read) await this.read();
+    if (!this.root) { void vscode.window.showInformationMessage(say("No Laravel project is open.")); return; }
+    if (this.worker) { void vscode.window.showInformationMessage(say("The project is still being read. The side bar of Laravel Map shows how far it is.")); return; }
+    const read = say("Read Project");
+    if (await vscode.window.showInformationMessage(say(this.stopped ? "Reading was stopped, so there is no map yet." : "The project could not be read. See Output, Laravel Map."), read) === read) await this.read();
   }
 
   private render(): void {
     this.ready = false;
-    this.panel!.webview.html = page(this.result!, null, { nonce: randomBytes(16).toString("hex"), open: this.wanted });
+    this.panel!.webview.html = page(this.result!, null, { nonce: randomBytes(16).toString("hex"), open: this.wanted }, spoken());
   }
 
   async receive(message: { show?: Place; file?: string; line?: number; wide?: boolean }): Promise<void> {
@@ -253,7 +256,7 @@ export class LaravelMap implements vscode.CodeLensProvider, vscode.Disposable {
       this.ready = true;
       if (first && asked && this.has(asked) && JSON.stringify(asked) !== JSON.stringify(message.show)) { void this.panel?.webview.postMessage(asked); return; } // asked for while the page was starting
       this.shown = this.wanted = message.show;
-      if ("diagram" in message.show) { if (this.panel) this.panel.title = "All tables"; return; }
+      if ("diagram" in message.show) { if (this.panel) this.panel.title = say("All tables"); return; }
       const id = "api" in message.show ? message.show.api : message.show.table, [view, tree] = "api" in message.show ? [this.apiView, this.apis] : [this.tableView, this.tables];
       if (this.panel) this.panel.title = id;
       const item = tree.item(id);
@@ -288,7 +291,7 @@ export class LaravelMap implements vscode.CodeLensProvider, vscode.Disposable {
       const document = await vscode.workspace.openTextDocument(vscode.Uri.file(path)), at = document.lineAt(Math.min(line, document.lineCount) - 1).range;
       const editor = await vscode.window.showTextDocument(document, { viewColumn: column, selection: new vscode.Range(at.start, at.start) });
       editor.revealRange(at, vscode.TextEditorRevealType.InCenter);
-    } catch { void vscode.window.showWarningMessage(`${file} could not be opened. Was it moved? Read the project again.`); }
+    } catch { void vscode.window.showWarningMessage(say(`${file} could not be opened. Was it moved? Read the project again.`)); }
   }
 
   // -- above the methods ------------------------------------------------------------
@@ -297,7 +300,7 @@ export class LaravelMap implements vscode.CodeLensProvider, vscode.Disposable {
     const file = relative(this.root, document.fileName).replaceAll("\\", "/");
     return this.result.apis.filter((a) => a.target?.file === file).map((api) => {
       const line = Math.min(api.target!.line, document.lineCount) - 1;
-      return new vscode.CodeLens(new vscode.Range(line, 0, line, 0), { title: `${api.id}: ${summary(api)}`, tooltip: "Show in Laravel Map", command: "laravelMap.open", arguments: [{ api: api.id }] });
+      return new vscode.CodeLens(new vscode.Range(line, 0, line, 0), { title: `${api.id}: ${summary(api)}`, tooltip: say("Show in Laravel Map"), command: "laravelMap.open", arguments: [{ api: api.id }] });
     });
   }
 
@@ -305,31 +308,50 @@ export class LaravelMap implements vscode.CodeLensProvider, vscode.Disposable {
   async find(): Promise<void> {
     if (!this.result) { this.open(); return; }
     const picks: (vscode.QuickPickItem & { place?: Place })[] = [
-      { label: "APIs", kind: vscode.QuickPickItemKind.Separator },
+      { label: say("APIs"), kind: vscode.QuickPickItemKind.Separator },
       ...this.result.apis.map((a) => ({ label: a.id, description: a.handler, detail: own(a).map((t) => t.name).join(", "), place: { api: a.id } })),
-      { label: "Tables", kind: vscode.QuickPickItemKind.Separator },
+      { label: say("Tables"), kind: vscode.QuickPickItemKind.Separator },
       ...this.result.tables.map((t) => ({ label: t.name, description: t.place, detail: t.columns.map((c) => c.name).join(", "), place: { table: t.name } })),
     ];
-    const pick = await vscode.window.showQuickPick(picks, { placeHolder: "Address, controller, table or column", matchOnDescription: true, matchOnDetail: true });
+    const pick = await vscode.window.showQuickPick(picks, { placeHolder: say("Address, controller, table or column"), matchOnDescription: true, matchOnDetail: true });
     if (pick?.place) this.open(pick.place);
   }
 
   async export(): Promise<void> {
     if (!this.result || !this.root) { this.open(); return; }
-    const target = await vscode.window.showSaveDialog({ defaultUri: vscode.Uri.file(join(this.root, "..", `${this.result.project}-map.html`)), filters: { HTML: ["html"] }, title: "The page contains parts of your code" });
+    const target = await vscode.window.showSaveDialog({ defaultUri: vscode.Uri.file(join(this.root, "..", `${this.result.project}-map.html`)), filters: { HTML: ["html"] }, title: say("The page contains parts of your code") });
     if (!target) return;
-    await vscode.workspace.fs.writeFile(target, Buffer.from(page(this.result, null)));
-    const open = "Open in Browser";
-    if (await vscode.window.showInformationMessage("The map was saved. It contains parts of your code, so share it with care.", open) === open) await vscode.env.openExternal(target);
+    await vscode.workspace.fs.writeFile(target, Buffer.from(page(this.result, null, undefined, spoken())));
+    const open = say("Open in Browser");
+    if (await vscode.window.showInformationMessage(say("The map was saved. It contains parts of your code, so share it with care."), open) === open) await vscode.env.openExternal(target);
   }
 
   async choose(): Promise<void> {
     const projects = findProjects();
-    if (!projects.length) { void vscode.window.showInformationMessage("No Laravel project is open."); return; }
-    const pick = await vscode.window.showQuickPick(projects.map((p) => ({ label: basename(p), description: p })), { placeHolder: "Laravel project" });
+    if (!projects.length) { void vscode.window.showInformationMessage(say("No Laravel project is open.")); return; }
+    const pick = await vscode.window.showQuickPick(projects.map((p) => ({ label: basename(p), description: p })), { placeHolder: say("Laravel project") });
     if (!pick) return;
     await this.context.workspaceState.update("project", pick.description);
     await this.start();
+  }
+
+  /** The command to pick a language. The setting is kept for all projects. */
+  async pickLanguage(): Promise<void> {
+    const pick = await vscode.window.showQuickPick([{ label: "English", key: "en" }, { label: "Bahasa Indonesia", key: "id" }].map((l) => ({ ...l, description: l.key === spoken() ? "✓" : "" })), { placeHolder: "Language / Bahasa" });
+    if (pick) await vscode.workspace.getConfiguration("laravelMap").update("language", pick.key, vscode.ConfigurationTarget.Global);
+  }
+
+  /** The language of the setting, in everything that is shown. The project is not read again for it. */
+  translate(): void {
+    speak(vscode.workspace.getConfiguration("laravelMap").get("language"));
+    if (!this.result) return;
+    const { apis, tables } = this, stopped = this.stopped && this.apiView.message;
+    apis.set(apis.roots);
+    tables.set(tables.roots);
+    this.tell(this.result);
+    if (stopped) this.apiView.message = say(STOPPED);
+    this.lensesChanged.fire();
+    if (this.panel) { this.wanted = this.shown ?? this.wanted; this.render(); }
   }
 
   refreshLenses(): void { this.lensesChanged.fire(); }
@@ -342,14 +364,15 @@ export function activate(context: vscode.ExtensionContext): LaravelMap {
   const watcher = vscode.workspace.createFileSystemWatcher("**/*.php");
   context.subscriptions.push(
     map,
-    command("open", (place?: Place) => map.open(place)), command("diagram", () => map.open({ diagram: true })), command("find", () => map.find()), command("export", () => map.export()), command("choose", () => map.choose()),
+    command("open", (place?: Place) => map.open(place)), command("diagram", () => map.open({ diagram: true })), command("find", () => map.find()), command("export", () => map.export()), command("choose", () => map.choose()), command("language", () => map.pickLanguage()),
     command("stop", () => map.halt()), command("refresh", () => (map.root ? map.read() : map.start())),
     vscode.languages.registerCodeLensProvider({ scheme: "file", pattern: "**/*.php" }, map),
     watcher, watcher.onDidChange((u) => map.touched(u.fsPath)), watcher.onDidCreate((u) => map.touched(u.fsPath)), watcher.onDidDelete((u) => map.touched(u.fsPath)),
     vscode.workspace.onDidSaveTextDocument((d) => map.touched(d.fileName)),
     vscode.workspace.onDidChangeWorkspaceFolders(() => void map.start()),
-    vscode.workspace.onDidChangeConfiguration((e) => { if (e.affectsConfiguration("laravelMap.codeLens")) map.refreshLenses(); }),
+    vscode.workspace.onDidChangeConfiguration((e) => { if (e.affectsConfiguration("laravelMap.codeLens")) map.refreshLenses(); if (e.affectsConfiguration("laravelMap.language")) map.translate(); }),
   );
+  map.translate();
   void map.start();
   return map;
 }

@@ -5,6 +5,13 @@ const DATA = JSON.parse(document.getElementById("data").textContent);
 for (const step of DATA.steps) step.steps = step.steps?.map((n) => DATA.steps[n]);
 for (const api of DATA.apis) api.steps = api.steps.map((n) => DATA.steps[n]);
 
+// A saved page remembers the language that was picked in it. The storage of a browser can be closed.
+const KEEP = "laravel-map-language";
+let picked = null;
+if (!globalThis.acquireVsCodeApi) try { picked = localStorage.getItem(KEEP); } catch { /* it begins in the language it was made with */ }
+speak(picked ?? DATA.language);
+document.documentElement.lang = spoken();
+
 /** Inside VS Code, the lists stand in its side bar and files open in the editor. */
 const editor = globalThis.acquireVsCodeApi?.() ?? null;
 
@@ -18,7 +25,6 @@ const h = (tag, props, ...children) => {
   node.append(...children.flat(Infinity).filter((c) => c !== null && c !== undefined && c !== false));
   return node;
 };
-const many = (n, one) => `${n} ${n === 1 ? one : `${one}s`}`;
 /** An address or a name of a class that may only break where a reader would pause. */
 const breaking = (text) => text.split(/(?<=[/\\@]|::)/).flatMap((part, i) => (i ? [h("wbr"), part] : [part]));
 const short = (name) => name.split("\\").at(-1);
@@ -59,7 +65,7 @@ function drawTables() {
   // With only the columns that matter here, many tables still fit on the screen.
   const touched = (t) => { const u = state.api?.tables.find((x) => x.name === t.name); return t.columns.filter((c) => c.primary || [u.read, u.write, u.sent].some((l) => l.includes(c.name))); };
   const shown = state.all || state.tab === "diagram" ? tables : tables.filter((t) => used.has(t.name)).map((t) => (state.tab === "apis" ? { ...t, columns: touched(t) } : t));
-  if (!shown.length) { stage.replaceChildren(h("p", { class: "empty" }, state.tab === "diagram" ? "No table was found in this project." : "This API uses no table that is known.")); erd = null; return; }
+  if (!shown.length) { stage.replaceChildren(h("p", { class: "empty" }, say(state.tab === "diagram" ? "No table was found in this project." : "This API uses no table that is known."))); erd = null; return; }
   const names = new Set(shown.map((t) => t.name));
   erd = createDiagram(shown.map((t) => ({ ...t, foreign_keys: t.foreign_keys.filter((fk) => names.has(fk.table)) })), {
     columns: state.tab === "diagram" && !state.columns ? "keys" : "all", least: editor && state.tab !== "diagram" && 0.55, perRow: state.tab === "diagram" ? Math.max(4, Math.min(12, Math.round(Math.sqrt(tables.length * stage.clientWidth / Math.max(1, stage.clientHeight))))) : editor ? Math.min(4, Math.max(1, Math.floor(stage.clientWidth / 165))) : 4, marks, touched: (name) => (hovered ? parts(hovered).some((p) => p.table === name) : used.has(name)), selected: null, onselect: (name) => { if (name) { openTable(name); widen(false); } } });
@@ -80,11 +86,11 @@ const GROUP = { read: "is-read", create: "is-write", update: "is-write", delete:
 
 function place(step) {
   const file = step.file.split("/").at(-1);
-  if (editor) return h("button", { class: "place", type: "button", title: `Open ${step.file}, line ${step.line}`, onclick: () => editor.postMessage({ file: step.file, line: step.line }) }, `${file}:${step.line}`);
-  return h("a", { class: "place", href: DATA.root ? `vscode://file/${encodeURI(`${DATA.root}/${step.file}`)}:${step.line}` : null, title: DATA.root ? `Open ${step.file}, line ${step.line}, in VS Code` : `${step.file}, line ${step.line}` }, `${file}:${step.line}`);
+  if (editor) return h("button", { class: "place", type: "button", title: say(`Open ${step.file}, line ${step.line}`), onclick: () => editor.postMessage({ file: step.file, line: step.line }) }, `${file}:${step.line}`);
+  return h("a", { class: "place", href: DATA.root ? `vscode://file/${encodeURI(`${DATA.root}/${step.file}`)}:${step.line}` : null, title: DATA.root ? say(`Open ${step.file}, line ${step.line}, in VS Code`) : `${step.file}${say(`, line ${step.line}`)}` }, `${file}:${step.line}`);
 }
 function columns(step) {
-  const list = (names, kind) => names?.length > 0 && h("span", { class: `cols ${kind}` }, h("b", null, kind === "write" ? "changes" : "reads"), ` ${names.join(", ")}`);
+  const list = (names, kind) => names?.length > 0 && h("span", { class: `cols ${kind}` }, h("b", null, say(kind === "write" ? "changes" : "reads")), ` ${names.join(", ")}`);
   return parts(step).map((p) => h("div", { class: "touch" }, h("button", { class: "table", type: "button", onclick: () => openTable(p.table) }, p.table), list(p.reads, "read"), list(p.writes, "write")));
 }
 const sizes = new Map();
@@ -103,9 +109,9 @@ function stepView(step, i, all) {
   const inner = step.steps?.length > 0, folded = inner && (["call", "job", "event", "observer"].includes(step.kind) && size(step.steps) > 8 || step.kind === "auth");
   // with('items.product') is one query in the code and three steps here: it is written once
   const last = all[i - 1], code = step.code && !(last?.code === step.code && last.line === step.line) ? step.code : null;
-  const box = h("div", { class: "box" }, h("span", { class: "kind" }, NAMES[step.kind]), h("div", { class: "what" }, h("div", { class: "line" }, h("span", { class: ["if", "loop", "leave"].includes(step.kind) ? "text code" : "text" }, ["respond", "stop"].includes(step.kind) ? breaking(step.text.replace(/^(Answer|Stop) /, "")) : breaking(step.text)), place(step)), code && h("pre", { class: "query" }, php(code)), step.sql && h("details", { class: "sql", open: step.sql.length < 400 }, h("summary", null, "SQL"), h("pre", { class: "query" }, step.sql)), columns(step)));
+  const box = h("div", { class: "box" }, h("span", { class: "kind" }, say(NAMES[step.kind])), h("div", { class: "what" }, h("div", { class: "line" }, h("span", { class: ["if", "loop", "leave"].includes(step.kind) ? "text code" : "text" }, breaking(["respond", "stop"].includes(step.kind) ? say(step.text).replace(/^(Answer|Stop|Jawab|Berhenti) /, "") : ["if", "validate", "external", "event"].includes(step.kind) || (step.kind === "auth" && !step.text.startsWith("May ")) ? step.text : say(step.text))), place(step)), code && h("pre", { class: "query" }, php(code)), step.sql && h("details", { class: "sql", open: step.sql.length < 400 }, h("summary", null, "SQL"), h("pre", { class: "query" }, step.sql)), columns(step)));
   const item = h("li", { class: `step ${GROUP[step.kind] ?? ""}` }, box,
-    inner && folding(step.kind === "if" ? "then" : step.kind === "transaction" ? "inside the transaction" : step.kind === "loop" ? "each time" : many(size(step.steps), "step"), step.steps, !folded));
+    inner && folding(step.kind === "if" ? say("then") : step.kind === "transaction" ? say("inside the transaction") : step.kind === "loop" ? say("each time") : many(size(step.steps), "step"), step.steps, !folded));
   if (step.table) {
     box.addEventListener("pointerenter", () => { hovered = step; erd?.redraw(); });
     box.addEventListener("pointerleave", () => { hovered = null; erd?.redraw(); });
@@ -140,9 +146,9 @@ function showStep(flow, way) {
 function doubtBar(api, flow) {
   const ways = [...doubts(api.steps.slice(api.before)).values()];
   let at = -1;
-  const go = (by) => { at = (at + by + ways.length) % ways.length; where.textContent = `${at + 1} of ${ways.length}`; before.hidden = ways.length < 2; showStep(flow, ways[at]); };
-  const where = h("span", { role: "status" }), before = h("button", { type: "button", hidden: true, onclick: () => go(-1) }, "Previous");
-  return h("div", { class: "warn" }, h("span", { class: "text" }, `${many(ways.length, "place")} ${ways.length === 1 ? "is" : "are"} not certain`), where, before, h("button", { type: "button", onclick: () => go(1) }, ways.length < 2 ? "Show" : "Next"));
+  const go = (by) => { at = (at + by + ways.length) % ways.length; where.textContent = say(`${at + 1} of ${ways.length}`); before.hidden = ways.length < 2; showStep(flow, ways[at]); };
+  const where = h("span", { role: "status" }), before = h("button", { type: "button", hidden: true, onclick: () => go(-1) }, say("Previous"));
+  return h("div", { class: "warn" }, h("span", { class: "text" }, say(`${ways.length} ${ways.length === 1 ? "place is" : "places are"} not certain`)), where, before, h("button", { type: "button", onclick: () => go(1) }, say(ways.length < 2 ? "Show" : "Next")));
 }
 
 /** A step that adds something to a table whose name is not known, such as an API token. */
@@ -152,26 +158,26 @@ const addsUnnamed = (steps) => steps.some((s) => (s.kind === "create" && !s.tabl
 function ledger(api) {
   const used = own(api);
   if (!used.length) return null;
-  const line = (name, columns, kind) => columns.length > 0 && [h("dt", { class: kind }, name), h("dd", { class: "code" }, columns.join(", "))];
+  const line = (name, columns, kind) => columns.length > 0 && [h("dt", { class: kind }, say(name)), h("dd", { class: "code" }, columns.join(", "))];
   const rows = used.map((t) => h("div", { class: "entry" }, h("button", { class: "table", type: "button", onclick: () => openTable(t.name) }, t.name),
-    h("dl", null, line("Reads", t.read, "read"), line("Changes", t.write, "write"), line("Answers with", t.sent, "sent"), t.actions.includes("delete") && [h("dt", { class: "delete" }, "Deletes"), h("dd", null, "rows")],
-      !t.read.length && !t.write.length && !t.sent.length && !t.actions.includes("delete") && [h("dt", null, "Reads"), h("dd", { class: "muted" }, "rows, without naming a column")])));
-  return h("details", { class: "ledger", open: used.length <= 8 }, h("summary", null, h("h2", null, "Tables and columns")), rows);
+    h("dl", null, line("Reads", t.read, "read"), line("Changes", t.write, "write"), line("Answers with", t.sent, "sent"), t.actions.includes("delete") && [h("dt", { class: "delete" }, say("Deletes")), h("dd", null, say("rows"))],
+      !t.read.length && !t.write.length && !t.sent.length && !t.actions.includes("delete") && [h("dt", null, say("Reads")), h("dd", { class: "muted" }, say("rows, without naming a column"))])));
+  return h("details", { class: "ledger", open: used.length <= 8 }, h("summary", null, h("h2", null, say("Tables and columns"))), rows);
 }
 
 function apiView(api) {
   const changed = own(api).filter((t) => t.write.length || t.actions.includes("delete")), before = api.steps.slice(0, api.before), flow = flowView(api.steps.slice(api.before));
   // Nearly every API of a project has the same middleware, so it waits behind one line.
-  const said = `Before it: ${many(before.length, "step")} of middleware or the constructor${api.unsureBefore ? `, with ${many(api.unsureBefore, "place")} that could not be followed for certain` : ""}`;
+  const said = say(`Before it: ${before.length} ${before.length === 1 ? "step" : "steps"} of middleware or the constructor${api.unsureBefore ? `, with ${api.unsureBefore} ${api.unsureBefore === 1 ? "place" : "places"} that could not be followed for certain` : ""}`);
   return [
     h("header", null, h("h1", null, method(api.method), " ", h("span", { class: "code" }, breaking(api.uri))),
-      h("p", { class: "muted" }, breaking(api.handler), " in ", place(api), api.middleware.length > 0 && h("span", { title: api.middleware.join("\n") }, `, after ${api.middleware.map(short).join(", ")}`)),
-!changed.length && h("p", null, addsUnnamed(api.steps) ? "Adds to a table that the project does not name." : "Changes nothing.")),
+      h("p", { class: "muted" }, breaking(api.handler), spoken() === "id" ? " di " : " in ", place(api), api.middleware.length > 0 && h("span", { title: api.middleware.join("\n") }, say(`, after ${api.middleware.map(short).join(", ")}`))),
+!changed.length && h("p", null, say(addsUnnamed(api.steps) ? "Adds to a table that the project does not name." : "Changes nothing."))),
     api.unsure > 0 && doubtBar(api, flow),
     ledger(api),
-    h("h2", null, "Steps"),
+    h("h2", null, say("Steps")),
     before.length > 0 && folding(said, before, false),
-    flow.children.length ? flow : h("p", { class: "empty" }, before.length ? "Nothing was found in the method itself." : "Nothing was found in this API."),
+    flow.children.length ? flow : h("p", { class: "empty" }, say(before.length ? "Nothing was found in the method itself." : "Nothing was found in this API.")),
   ];
 }
 
@@ -183,14 +189,14 @@ function tableView(name) {
   const hit = (use, kind) => (state.column ? use[kind].includes(state.column) : use[kind].length > 0);
   const row = ({ api, use }, kind) => h("li", null, h("button", { class: "api", type: "button", onclick: () => openApi(api) }, method(api.method), h("span", { class: "code" }, breaking(api.uri))),
     kind !== "delete" && !state.column && h("span", { class: "muted" }, use[kind].join(", ")));
-  const section = (title, list, kind) => h("section", null, h("h2", null, title, h("span", { class: "muted" }, ` ${list.length}`)),
-    list.length ? h("ul", { class: "uses" }, list.map((u) => row(u, kind))) : h("p", { class: "muted" }, "No API"));
+  const section = (title, list, kind) => h("section", null, h("h2", null, say(title), h("span", { class: "muted" }, ` ${list.length}`)),
+    list.length ? h("ul", { class: "uses" }, list.map((u) => row(u, kind))) : h("p", { class: "muted" }, say("No API")));
   return [
-    h("header", null, h("h1", { class: "code" }, name), h("p", { class: "muted" }, `${table?.model ? `Model ${table.model}` : "No model"}${table?.place ? `, ${table.place}` : ""}. Used by ${many(uses.length, "API")}.`),
-      checks > 0 && h("p", { class: "muted" }, `Middleware also uses it before ${many(checks, "other API")}.`),
-      around > 0 && h("p", { class: "muted" }, `Middleware changes ${state.column ?? "it"} before ${many(around, "API")}.`),
-      table?.inferred && h("p", { class: "muted" }, "No migration makes this table, so only the columns that the code names are listed.")),
-    h("div", { class: "chips", role: "group", "aria-label": "Column" }, h("button", { type: "button", "aria-pressed": String(!state.column), onclick: () => { state.column = null; draw(); } }, "All columns"),
+    h("header", null, h("h1", { class: "code" }, name), h("p", { class: "muted" }, say(`${table?.model ? `Model ${table.model}` : "No model"}${table?.place ? `, ${table.place}` : ""}. Used by ${uses.length} ${uses.length === 1 ? "API" : "APIs"}.`)),
+      checks > 0 && h("p", { class: "muted" }, say(`Middleware also uses it before ${checks} other ${checks === 1 ? "API" : "APIs"}.`)),
+      around > 0 && h("p", { class: "muted" }, say(`Middleware changes ${state.column ?? "it"} before ${around} ${around === 1 ? "API" : "APIs"}.`)),
+      table?.inferred && h("p", { class: "muted" }, say("No migration makes this table, so only the columns that the code names are listed."))),
+    h("div", { class: "chips", role: "group", "aria-label": say("Column") }, h("button", { type: "button", "aria-pressed": String(!state.column), onclick: () => { state.column = null; draw(); } }, say("All columns")),
       table?.columns.map((c) => h("button", { type: "button", class: "code", "aria-pressed": String(state.column === c.name), onclick: () => { state.column = c.name; draw(); } }, c.name))),
     section(state.column ? `Changes ${state.column}` : "Changes it", uses.filter((u) => hit(u.use, "write")), "write"),
     !state.column && section("Deletes from it", uses.filter((u) => u.use.actions.includes("delete")), "delete"),
@@ -202,7 +208,7 @@ function tableView(name) {
 // -- around it -------------------------------------------------------------------------
 const method = (name) => h("span", { class: `method ${name.toLowerCase()}` }, name);
 const list = h("div", { class: "list" }), main = h("main", { tabindex: "-1" });
-const search = h("input", { type: "search", "aria-label": "Search", "aria-keyshortcuts": "/", oninput: () => { state.search = search.value.trim().toLowerCase(); drawList(); } });
+const search = h("input", { type: "search", "aria-label": say("Search"), "aria-keyshortcuts": "/", oninput: () => { state.search = search.value.trim().toLowerCase(); drawList(); } });
 const found = h("p", { class: "found muted", role: "status" });
 const tabs = h("div", { class: "tabs", role: "tablist" });
 
@@ -224,31 +230,31 @@ function drawList() {
 function fillList() {
   items = new Map();
   const item = (key, open, ...inside) => { const button = h("button", { class: "item", type: "button", onclick: open }, inside); items.set(key, button); return button; };
-  tabs.replaceChildren(...[["apis", `APIs ${DATA.apis.length}`], ["tables", `Tables ${DATA.tables.length}`]].map(([key, label]) =>
+  tabs.replaceChildren(...[["apis", `${say("APIs")} ${DATA.apis.length}`], ["tables", `${say("Tables")} ${DATA.tables.length}`]].map(([key, label]) =>
     h("button", { type: "button", role: "tab", "aria-selected": String(state.tab === key), onclick: () => { if (key === "apis") openApi(state.api ?? DATA.apis[0]); else openTable(state.table ?? DATA.tables[0]?.name); } }, label)));
   const words = state.search, has = (text) => words.split(/\s+/).every((word) => text.includes(word));
-  const apiItem = (a) => item(a, () => openApi(a), method(a.method), h("span", { class: "code" }, breaking(a.uri)), a.unsure > 0 && h("span", { class: "dot", role: "img", "aria-label": "Partly uncertain", title: "Partly uncertain" }));
+  const apiItem = (a) => item(a, () => openApi(a), method(a.method), h("span", { class: "code" }, breaking(a.uri)), a.unsure > 0 && h("span", { class: "dot", role: "img", "aria-label": say("Partly uncertain"), title: say("Partly uncertain") }));
   const tableItem = (t) => item(t.name, () => openTable(t.name), h("span", { class: "code" }, t.name), h("span", { class: "muted" }, many(count(t), "API")));
   let shown, all;
   if (state.tab === "apis") {
     all = DATA.apis.length;
     const groups = [...byController].map(([name, apis]) => [name, apis.filter((a) => has(said.get(a)))]).filter(([, apis]) => apis.length);
     shown = groups.reduce((n, [, apis]) => n + apis.length, 0);
-    list.replaceChildren(...groups.flatMap(([name, apis]) => [h("h2", null, name), ...apis.map(apiItem)]));
+    list.replaceChildren(...groups.flatMap(([name, apis]) => [h("h2", null, say(name)), ...apis.map(apiItem)]));
   } else {
     const tables = ordered.filter((t) => has(`${t.name} ${t.columns.map((c) => c.name).join(" ")}`.toLowerCase()));
     all = ordered.length;
     shown = tables.length;
     list.replaceChildren(...tables.map(tableItem));
   }
-  search.placeholder = state.tab === "apis" ? "Address, controller or table" : "Table or column";
-  found.replaceChildren(...(!words ? [] : shown ? [`${shown} of ${all}`] : [`Nothing matches “${search.value.trim()}”. `, h("button", { class: "link", type: "button", onclick: clear }, "Clear the search")]));
+  search.placeholder = say(state.tab === "apis" ? "Address, controller or table" : "Table or column");
+  found.replaceChildren(...(!words ? [] : shown ? [say(`${shown} of ${all}`)] : [say(`Nothing matches “${search.value.trim()}”. `), h("button", { class: "link", type: "button", onclick: clear }, say("Clear the search"))]));
 }
 function clear() { search.value = state.search = ""; drawList(); search.focus(); }
 function draw() {
   hovered = null;
   drawList();
-  main.replaceChildren(...[editor && trail.length > 1 && h("button", { class: "back", type: "button", onclick: back }, "← Back"), state.tab === "apis" ? (state.api ? apiView(state.api) : h("p", { class: "empty" }, "No API was found.")) : state.tab === "tables" ? tableView(state.table) : null].flat().filter(Boolean));
+  main.replaceChildren(...[editor && trail.length > 1 && h("button", { class: "back", type: "button", onclick: back }, say("← Back")), state.tab === "apis" ? (state.api ? apiView(state.api) : h("p", { class: "empty" }, say("No API was found."))) : state.tab === "tables" ? tableView(state.table) : null].flat().filter(Boolean));
   layout();
   drawTables();
 }
@@ -272,16 +278,19 @@ function openTable(name) { if (!byName.has(name)) return; if (state.table !== na
 /** All tables and how they belong together, without an API or a table beside them. */
 function openDiagram() { state.tab = "diagram"; visit({ diagram: true }); draw(); }
 
-const everything = h("label", { class: "check" }, h("input", { type: "checkbox", onchange: (e) => { state.all = e.target.checked; drawTables(); } }), "Show all tables");
-const whole = h("label", { class: "check-columns" }, h("input", { type: "checkbox", checked: state.columns, onchange: (e) => { state.columns = e.target.checked; drawTables(); } }), "Show all columns");
+/** The languages, in a saved page. In VS Code it is a setting, with a button above the lists. */
+const speech = h("label", { class: "speech" }, h("span", { class: "muted" }, say("Language")), h("select", { onchange: (e) => { try { localStorage.setItem(KEEP, e.target.value); location.reload(); } catch { /* a browser that keeps nothing cannot change it */ } } },
+  [["en", "English"], ["id", "Bahasa Indonesia"]].map(([key, name]) => h("option", { value: key, selected: spoken() === key }, name))));
+const everything = h("label", { class: "check" }, h("input", { type: "checkbox", onchange: (e) => { state.all = e.target.checked; drawTables(); } }), say("Show all tables"));
+const whole = h("label", { class: "check-columns" }, h("input", { type: "checkbox", checked: state.columns, onchange: (e) => { state.columns = e.target.checked; drawTables(); } }), say("Show all columns"));
 /** The diagram alone, over all the space there is. In VS Code the map also takes the place of the file beside it. */
-const full = h("button", { type: "button", "aria-pressed": "false", onclick: () => widen(!wide) }, "Full screen");
+const full = h("button", { type: "button", "aria-pressed": "false", onclick: () => widen(!wide) }, say("Full screen"));
 let wide = false;
 function layout() { document.body.classList.toggle("wide", wide || state.tab === "diagram"); document.body.classList.toggle("every", state.tab === "diagram"); }
 function widen(on, tell = true) {
   if (on === wide) return;
   wide = on; layout();
-  full.textContent = on ? "Exit full screen" : "Full screen"; full.setAttribute("aria-pressed", String(on));
+  full.textContent = say(on ? "Exit full screen" : "Full screen"); full.setAttribute("aria-pressed", String(on));
   if (tell) editor?.postMessage({ wide: on });
   editor?.setState({ ...editor.getState(), wide: on });
   resized();
@@ -291,15 +300,15 @@ function resized() { clearTimeout(later); later = setTimeout(() => { if (state.t
 addEventListener("resize", () => { if (wide || state.tab === "diagram") resized(); });
 addEventListener("keydown", (e) => { if (e.key === "Escape") widen(false); });
 document.body.append(...[
-  !editor && h("aside", null, h("div", { class: "brand" }, h("strong", null, DATA.project), h("small", null, "Laravel Map")), tabs, search, found, list,
-    DATA.problems.length > 0 && h("details", { class: "problems" }, h("summary", null, `${DATA.problems.length} ${DATA.problems.length === 1 ? "place" : "places"} could not be read`), h("ul", null, DATA.problems.map((p) => h("li", null, p.text, " ", h("span", { class: "muted" }, `${p.file}:${p.line}`))))),
-    DATA.guards.length > 0 && h("details", { class: "problems" }, h("summary", null, many(DATA.guards.length, "place"), DATA.guards.length === 1 ? " that runs before APIs is not certain" : " that run before APIs are not certain"), h("p", { class: "muted" }, "Middleware and constructors of controllers run before many APIs, so they are listed here once."),
-      h("ul", null, DATA.guards.map((g) => h("li", null, g.text, " ", h("span", { class: "muted" }, `${g.file}:${g.line}, before ${many(g.apis, "API")}`))))),
-    DATA.unreached.length > 0 && h("details", { class: "problems" }, h("summary", null, many(DATA.unreached.length, "method"), DATA.unreached.length === 1 ? " uses" : " use", " tables outside the APIs"), h("p", { class: "muted" }, "No API was found that leads here: a command, scheduled work, code that nothing calls, or a call that could not be followed."),
+  !editor && h("aside", null, h("div", { class: "brand" }, h("strong", null, DATA.project), h("small", null, "Laravel Map")), speech, tabs, search, found, list,
+    DATA.problems.length > 0 && h("details", { class: "problems" }, h("summary", null, say(`${DATA.problems.length} ${DATA.problems.length === 1 ? "place" : "places"} could not be read`)), h("ul", null, DATA.problems.map((p) => h("li", null, say(p.text), " ", h("span", { class: "muted" }, `${p.file}:${p.line}`))))),
+    DATA.guards.length > 0 && h("details", { class: "problems" }, h("summary", null, say(`${DATA.guards.length} ${DATA.guards.length === 1 ? "place that runs before APIs is" : "places that run before APIs are"} not certain`)), h("p", { class: "muted" }, say("Middleware and constructors of controllers run before many APIs, so they are listed here once.")),
+      h("ul", null, DATA.guards.map((g) => h("li", null, say(g.text), " ", h("span", { class: "muted" }, `${g.file}:${g.line}${say(`, before ${g.apis} ${g.apis === 1 ? "API" : "APIs"}`)}`))))),
+    DATA.unreached.length > 0 && h("details", { class: "problems" }, h("summary", null, say(`${DATA.unreached.length} ${DATA.unreached.length === 1 ? "method uses" : "methods use"} tables outside the APIs`)), h("p", { class: "muted" }, say("No API was found that leads here: a command, scheduled work, code that nothing calls, or a call that could not be followed.")),
       h("ul", null, DATA.unreached.map((u) => h("li", null, u.name, " ", h("span", { class: "muted" }, `${u.file}:${u.line}`)))))),
   main,
-  h("section", { class: "diagram", "aria-label": "Tables" }, h("div", { class: "bar" }, h("ul", { class: "legend" }, Object.entries(LETTER).map(([key, letter]) => h("li", null, h("i", { class: `mark ${key}` }, letter), MEANING[key]))), h("span", { class: "lines" }, "A line joins a column to the table that it refers to."), everything, whole,
-    h("button", { type: "button", onclick: () => erd?.fit() }, "Fit"), full), stage)].filter(Boolean));
+  h("section", { class: "diagram", "aria-label": say("Tables") }, h("div", { class: "bar" }, h("ul", { class: "legend" }, Object.entries(LETTER).map(([key, letter]) => h("li", null, h("i", { class: `mark ${key}` }, letter), say(MEANING[key])))), h("span", { class: "lines" }, say("A line joins a column to the table that it refers to.")), everything, whole,
+    h("button", { type: "button", onclick: () => erd?.fit() }, say("Fit")), full), stage)].filter(Boolean));
 
 if (editor) {
   document.body.classList.add("editor");

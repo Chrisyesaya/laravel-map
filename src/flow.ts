@@ -3590,7 +3590,7 @@ export class Tracer {
       for (const c of beside) query.reads.delete(c);
       this.data("read", query.relation.pivot, "See which ones belong together", [...query.relation.keys, ...beside, ...(query.extra.get(query.relation.pivot) ?? [])], [], scope, node);
     }
-    this.data("read", query.table, [message, ...query.notes].join(" "), query.reads, [], scope, node);
+    this.data("read", query.table, said(message, query.notes), query.reads, [], scope, node);
     for (const [table, columns] of query.extra) if (table !== query.relation?.pivot) this.data("read", table, query.inner.has(table) ? "Looked up inside this query" : `Joined to ${query.table}`, columns, [], scope, node);
     const loaded = new Loaded(query.relation);
     if (query.model) this.eager(query.model, query.with, loaded, scope, node, query.shaped);
@@ -3986,7 +3986,7 @@ export class Tracer {
       if (first) this.run(first, this.make(policy.name, []), [this.user(), { is: "text", value: ability }]);
       if (found) this.run(found, this.make(policy.name, []), [this.user(), value]);
       else if (gate) this.invoke(gate, [this.user(), value], scope, node);
-      else if (!decides) this.unsure(`What decides about ${ability} is not in the project`, scope, node);
+      else if (!decides) this.unsure(ability ? `What decides about ${ability} is not in the project` : "What decides here is not in the project", scope, node);
     });
     this.at({ kind: "auth", text: `May the user ${ability}?${found ? ` ${policy.short}` : ""}`, steps }, scope, node);
   }
@@ -4256,6 +4256,11 @@ function merged(values: Value[]): Value {
 /** Whether steps use a table, or say that they may. */
 const telling = (steps: Step[]): boolean => steps.some((s) => Boolean(s.table) || s.kind === "unsure" || telling(s.steps ?? []));
 /** ", but of A, B and 3 more" */
+/** "Find a post by a column chosen in $field and lock the rows", each thing once. */
+const said = (message: string, notes: string[]): string => {
+  const once = [...new Set(notes)], by = once.filter((n) => n.startsWith("by ")), rest = once.filter((n) => !n.startsWith("by "));
+  return [message, by.join(", "), ...rest].filter(Boolean).join(" ");
+};
 const among = (names: string[]): string => `, but of ${names.slice(0, 3).join(", ")}${names.length > 3 ? ` and ${names.length - 3} more` : ""}`;
 const a = (thing: string): string => `${/^[aeio]/.test(thing) ? "an" : "a"} ${thing}`;
 const short = (name: string): string => name.slice(name.lastIndexOf("\\") + 1);
