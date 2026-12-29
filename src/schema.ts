@@ -3,7 +3,8 @@ import { existsSync, readdirSync, realpathSync } from "node:fs";
 import { join as path, posix, relative } from "node:path";
 import { args, chain, isString, plural, singular, snake, strings, studly, text, walk } from "./project.ts";
 import { hang, hangAll, scopeClass } from "./hooks.ts";
-import { readDdl } from "./sql.ts";
+import { readDdl, readSql } from "./sql.ts";
+import { readStored, type Stored } from "./stored.ts";
 import type { File, Klass, Node, Project } from "./project.ts";
 
 export interface Column { name: string; type: string; nullable: boolean; references: Reference | null }
@@ -38,6 +39,8 @@ const OTHER = new Set(["index", "unique", "primary", "fullText", "spatialIndex",
 export class Tables extends Map<string, Table> {
   /** The connection that is used when the code names none. Null when the project does not say. */
   usual: string | null = null;
+  /** Views, triggers, procedures and functions of the migrations, by their name in small letters. */
+  stored = new Map<string, Stored>();
   private others = new Map<string, string[]>();
 
   key(name: string, connection = "", place = ""): string {
@@ -116,6 +119,7 @@ export function readSchema(project: Project): { tables: Tables; problems: Proble
   tables.usual = usualConnection(project);
   const driver = /^(mariadb|pgsql|sqlsrv)$/.exec(tables.usual ?? "")?.[0] ?? "mysql"; // SQLite is for tests in most projects, and makes the same tables in another way
   const plain = (sql: string, connection: string, file: string, line: number) => {
+    for (const { drop, ...one } of readStored(sql)) if (drop) tables.stored.delete(one.name.toLowerCase()); else tables.stored.set(one.name.toLowerCase(), { ...one, file, line });
     for (const change of readDdl(sql)) {
       const key = tables.key(change.table, connection);
       if (change.drop) { tables.delete(key); continue; }
@@ -196,6 +200,14 @@ export function readSchema(project: Project): { tables: Tables; problems: Proble
       };
       visit(method("up")?.body, new Map()); // down() undoes it
     }
+  }
+  for (const view of tables.stored.values()) { // a view is read like a table, with the columns that its SELECT names
+    if (view.kind !== "view" || tables.has(view.name)) continue;
+    const { fields, everything, holes } = readSql(view.body), columns = new Map<string, Column>();
+    for (const table of everything) for (const c of tables.get(table)?.columns.values() ?? []) columns.set(c.name, { ...c, references: null });
+    for (const [name, refs] of fields) columns.set(name, { name, type: tables.get(refs[0]?.table)?.columns.get(refs[0].column)?.type ?? "", nullable: true, references: null });
+    const whole = columns.size > 0 && !holes && everything.every((t) => tables.get(t) && !tables.get(t)!.inferred);
+    tables.set(view.name, { name: view.name, columns, file: view.file, line: view.line, connection: "", path: "", ...(whole ? {} : { inferred: true }) });
   }
   return { tables, problems };
 }

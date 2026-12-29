@@ -7,7 +7,8 @@ import { args, chain, isString, plural, snake, strings, studly, text, walk } fro
 import type { File, Klass, Node, Project } from "./project.ts";
 import { rounds } from "./hooks.ts";
 import { HOLE, readSql } from "./sql.ts";
-import type { Ref } from "./sql.ts";
+import type { Ref, Sql } from "./sql.ts";
+import { calledIn, readBody, type Change, type Stored } from "./stored.ts";
 import { Tables } from "./schema.ts";
 import type { Model, Relation, Route, Table } from "./schema.ts";
 
@@ -826,11 +827,56 @@ export class Tracer {
     const known = this.tables.at(table), plain = (c: string) => { const [column] = c.split("->"); return known.columns.has(column) || !column.startsWith(`${table}.`) ? column : column.slice(table.length + 1); }; // "options->theme" and "posts.title"
     const asked = [...new Set([...reads].map(plain))], written = [...new Set([...writes].map(plain))];
     this.at({ kind, text: message, table, reads: this.use(table, "read", asked, kind), writes: this.use(table, "write", written, kind) }, scope, node);
+    this.behind(table, kind, scope, node);
     if (!known.inferred) {
       const strange = [...asked, ...written].filter((c) => !known.columns.has(c) && c !== "*" && c !== "pivot");
             const message = `${table} has no column ${[...new Set(strange)].join(", ")} according to the migrations`, others = [...new Set(strange.filter((c) => c !== "id").flatMap((c) => this.having(c, table)))];
       if (strange.length && others.length) this.unsure(`${message}${among(others)}`, scope, node); else if (strange.length) this.remark(message, scope, node);
     }
+  }
+
+  /** What the database does by itself: a view reads its tables, and a trigger runs after a change. */
+  private behind(table: string, kind: "read" | Change, scope: Scope, node: Node): void {
+    const { stored } = this.tables, view = stored.get(table.toLowerCase());
+    if (kind === "read") { if (view?.kind === "view") this.keeps(view, [readSql(view.body)], `The view ${view.name} reads`, scope, node); return; }
+    for (const one of stored.values()) if (one.kind === "trigger" && one.when!.includes(kind) && this.tables.key(one.on!) === table) this.runs(one, scope, node);
+  }
+
+  /** The trigger, procedure or function with this name, with everything that it calls. */
+  private runs(one: Stored, scope: Scope, node: Node): Map<string, Ref[]> {
+    const id = `{${one.kind}} ${one.name}`, fields = new Map<string, Ref[]>();
+    if (this.stack.includes(id)) return fields;
+    this.stack.push(id);
+    const { statements, calls, dark } = readBody(one.body), what = `The ${one.kind} ${one.name}`;
+    this.keeps(one, statements, `${what} uses`, scope, node);
+    for (const s of statements) if (s.verb === "read") for (const [name, refs] of s.fields) fields.set(name, refs.map((r) => ({ table: this.tables.key(r.table), column: r.column }))); // the rows that it gives back
+    for (const name of calls) for (const [as, refs] of this.procedure(name, scope, node)) fields.set(as, refs);
+    if (dark || (!statements.length && !calls.length && /\b(select|insert|update|delete|merge)\b/i.test(one.body))) this.unsure(`${what} runs here, and not all of its SQL can be read`, scope, node);
+    this.stack.pop();
+    return fields;
+  }
+
+  /** One step for each table in the code of the database. Its variables look like columns, so only real columns count. */
+  private keeps(one: Stored, statements: Sql[], message: string, scope: Scope, node: Node): void {
+    const all = new Map<string, { kind: "read" | Change; reads: Set<string>; writes: Set<string> }>();
+    for (const t of statements.flatMap((s) => s.tables)) {
+      const table = this.tables.key(t.name, "", t.place), had = all.get(table) ?? { kind: t.action, reads: new Set<string>(), writes: new Set<string>() };
+      if (table.toLowerCase() === one.name.toLowerCase() || /^(new|old|inserted|deleted|dual)$|^#/i.test(t.name)) continue;
+      if (had.kind === "read") had.kind = t.action;
+      const known = this.tables.get(table);
+      for (const c of t.reads) if (!known || known.inferred || known.columns.has(c)) had.reads.add(c);
+      for (const c of t.writes) had.writes.add(c);
+      all.set(table, had);
+    }
+    for (const [table, { kind, reads, writes }] of all) this.data(kind, table, `${message} ${table}`, reads, writes, scope, node);
+  }
+
+  /** EXEC and CALL. The code of a procedure is known only when a migration makes it. */
+  private procedure(name: string, scope: Scope, node: Node): Map<string, Ref[]> {
+    const found = this.tables.stored.get(name.toLowerCase());
+    if (found && found.kind !== "view") return this.runs(found, scope, node);
+    this.unsure(`The procedure ${name} runs in the database, and its code is not in the migrations`, scope, node);
+    return new Map();
   }
 
   /** The answer holds every column of a model that is not hidden, and the relations it has loaded. */
@@ -3973,13 +4019,21 @@ export class Tracer {
       for (const [x, y] of found.joins) joins.push([refs([x])[0], refs([y])[0]]);
       if (found.missing) this.unsure("The table in this SQL is chosen while running", scope, node);
     }
+    const calls = [...new Set(all.flatMap((text) => [...calledIn(text), ...[...text.matchAll(/(\w+)\s*\(/g)].map((m) => m[1]).filter((n) => /^(function|procedure)$/.test(this.tables.stored.get(n.toLowerCase())?.kind ?? "") && !calledIn(text).includes(n))]))];
+    if (calls.length) {
+      this.at({ kind: "call", text: `Run ${calls.join(", ")} in the database`, sql: shownSql(all[0]) }, scope, node);
+      for (const name of calls) for (const [as, refs] of this.procedure(name, scope, node)) fields.set(as, refs);
+      if (!usage.size) return fields.size ? { is: "row", table: [...fields.values()][0][0]?.table ?? "", many: method !== "selectOne", only: null, fields } : OTHER;
+    }
     if (!usage.size) { if (!/^\s*((set|begin|commit|rollback|pragma|use|grant|revoke|flush|show|kill|(create|alter|drop)\s+(user|role|database|schema))\b|select\s+(1|version\(\)|now\(\)|pg_(try_)?advisory\w+\((?!.*\bfrom\b).*|(get|release)_lock\([^()]*\)|last_insert_id\(\))(\s+as\s+\w+)?\s*;?\s*$)/i.test(all[0])) this.unsure(holes ? "The table in this SQL is chosen while running" : "SQL without a table that can be recognized", scope, node); return OTHER; }
     const tables = [...usage.values()], parts = tables.map((t) => ({ table: t.table, reads: this.use(t.table, "read", t.reads, t.action), writes: this.use(t.table, "write", t.writes, t.action) }));
     const main = Math.max(0, tables.findIndex((t) => t.action !== "read")), [first] = parts.splice(main, 1);
     const kind = tables[main].action, others = parts.length;
     const verbs = { read: "Look up", create: "Add to", update: "Change", delete: "Delete from" };
     this.at({ kind, text: `${verbs[kind]} ${first.table}${others ? `, together with ${others} more ${others === 1 ? "table" : "tables"}` : ""}`, ...first, also: parts, sql: shownSql(all[0]) }, scope, node);
-    const step = this.steps.at(-1)!, ways = joins.filter(([x, y]) => x.column && y.column);
+    const step = this.steps.at(-1)!;
+    for (const t of tables) this.behind(t.table, t.action, scope, node);
+    const ways = joins.filter(([x, y]) => x.column && y.column);
     if (all.length > 1) { const marked = sometimes(step.sql!, this.masked(shownSql(all.reduce((x, y) => (y.length < x.length ? y : x))))); if (marked) step.sqlParts = marked; }
     if (ways.length) step.joins = [...new Map(ways.map(([x, y]) => [`${x.table}.${x.column}=${y.table}.${y.column}`, [x.table, x.column, y.table, y.column] as [string, string, string, string]])).values()];
     for (const [x, y] of ways) this.join(x, y);
