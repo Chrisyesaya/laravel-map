@@ -186,7 +186,7 @@ const tests = {
 };
 
 exports.run = async () => {
-  const lines = [], map = await vscode.extensions.getExtension("chrisyesaya.laravel-map").activate();
+  const found = vscode.extensions.getExtension("chrisyesaya.laravel-map"), lines = [`version ${found.packageJSON.version} from ${found.extensionPath}`], map = await found.activate();
   let failed = 0;
   for (const [name, test] of Object.entries(tests)) {
     const begin = Date.now();
