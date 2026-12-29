@@ -1,0 +1,42 @@
+name: Pictures
+# Films the packaged extension in a new VS Code, for the README. The result goes to the branch pictures/result.
+on:
+  workflow_dispatch:
+  push:
+    branches: [pictures/run]
+
+permissions: {}
+
+jobs:
+  film:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write # only for the branch with the result
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+          cache: npm
+      - run: npm ci
+      - run: npm run package
+      - run: npm install --no-save --ignore-scripts puppeteer-core@26.3.0
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq xvfb xdotool ffmpeg fonts-inter fonts-dejavu-core > /dev/null
+      - name: Get VS Code
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/code.tar.gz" https://update.code.visualstudio.com/latest/linux-x64/stable
+          mkdir "$RUNNER_TEMP/code" && tar -xzf "$RUNNER_TEMP/code.tar.gz" -C "$RUNNER_TEMP/code" --strip-components 1
+      - name: Film
+        id: film
+        continue-on-error: true
+        run: VSCODE_PATH="$RUNNER_TEMP/code" xvfb-run -a -s "-screen 0 1360x800x24" node vscode/film/film.mjs "$RUNNER_TEMP/pictures"
+      - name: Keep the result
+        env: { TOKEN: "${{ github.token }}" }
+        run: |
+          cd "$RUNNER_TEMP/pictures" && git init -q -b result && git add -A
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -qm "Pictures of $GITHUB_SHA"
+          git push -qf "https://x-access-token:$TOKEN@github.com/$GITHUB_REPOSITORY" result:refs/heads/pictures/result
+      - if: steps.film.outcome == 'failure'
+        run: exit 1
