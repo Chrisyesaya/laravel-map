@@ -7,6 +7,10 @@ on:
 
 permissions: {}
 
+concurrency:
+  group: pictures
+  cancel-in-progress: true
+
 jobs:
   film:
     runs-on: ubuntu-latest
@@ -23,7 +27,10 @@ jobs:
       - run: npm ci
       - run: npm run package
       - run: npm install --no-save --ignore-scripts puppeteer-core@26.3.0
-      - run: sudo apt-get update -qq && sudo apt-get install -y -qq xvfb xdotool ffmpeg fonts-inter fonts-dejavu-core > /dev/null
+      - name: Get the recorder # a mirror that hangs is tried again
+        run: |
+          for try in 1 2 3; do timeout 120 sudo sh -c 'apt-get update -qq && apt-get install -y -qq xvfb xdotool ffmpeg fonts-inter fonts-dejavu-core > /dev/null' && exit 0; done
+          exit 1
       - name: Get VS Code
         run: |
           curl -fsSL --retry 3 -o "$RUNNER_TEMP/code.tar.gz" https://update.code.visualstudio.com/latest/linux-x64/stable

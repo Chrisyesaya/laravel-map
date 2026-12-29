@@ -25,7 +25,7 @@
     "bench": "node bench/run.ts",
     "extension": "node vscode/build.mjs",
     "test:extension": "node vscode/build.mjs && node vscode/test/start.mjs",
-    "package": "node vscode/build.mjs && cd vscode && vsce package --no-dependencies --skip-license --allow-missing-repository --out ../laravel-map.vsix",
+    "package": "node vscode/build.mjs && cd vscode && vsce package --no-dependencies --skip-license --out ../laravel-map.vsix",
     "build": "esbuild src/cli.ts --bundle --platform=node --format=esm --target=node22 --packages=external --outfile=dist/cli.js --banner:js=\"#!/usr/bin/env node\"",
     "prepack": "npm run build"
   },

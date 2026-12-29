@@ -59,7 +59,7 @@ test("keys and passwords in the code are left out", () => {
 });
 
 test("nothing in the tool can reach a network or run a program", () => {
-  for (const folder of ["../src", "../vscode", "../page"]) for (const name of readdirSync(new URL(folder, import.meta.url)).filter((n) => /\.(ts|js)$/.test(n))) {
+  for (const folder of ["../src", "../vscode", "../page", "../node_modules/php-parser/src"]) for (const name of readdirSync(new URL(folder, import.meta.url), { recursive: true }).map(String).filter((n) => !/^(dist|test|film|page)[\\/]/.test(n)).filter((n) => /\.(ts|js)$/.test(n))) {
     const code = readFileSync(new URL(`${folder}/${name}`, import.meta.url), "utf8");
     assert.doesNotMatch(code, /["'](node:)?(https?|http2|net|tls|dgram|dns|child_process|cluster|vm|inspector)["']|(?<!\.)\bfetch\(|XMLHttpRequest|WebSocket|(?<![.\w]|private )eval\(|new Function/, `${folder}/${name}`);
   }
