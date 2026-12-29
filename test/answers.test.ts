@@ -1,6 +1,9 @@
 // What reaches the answer, and scopes that hold everywhere. The clinic showed these, and Laravel 12 confirmed them.
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { analyze } from "../src/analyze.ts";
+import type { Step } from "../src/flow.ts";
 import { project } from "./build.ts";
 
 const SCOPED = { "app/Models/Comment.php": `class Comment extends \\Illuminate\\Database\\Eloquent\\Model { protected $guarded = [];
@@ -38,4 +41,39 @@ test("rows from the request that may be missing are not passed over in silence",
     const { apis: [api] } = project({ "routes/api.php": `Route::post('x', function (Request $r) { ${code}; });` });
     assert.ok(api.unsure, code);
   }
+});
+
+const flat = (steps: Step[]): Step[] => steps.flatMap((s) => [s, ...flat(s.steps ?? [])]);
+const clinic = analyze(fileURLToPath(new URL("clinic", import.meta.url)), "clinic");
+const steps = (id: string) => flat(clinic.apis.find((a) => a.id === id)!.steps);
+
+test("a query of several places is shown in the order of the code, with what each part depends on", () => {
+  const parts = (id: string) => steps(id).find((s) => s.built)!.built!.map((p) => `${p.when ? `[${p.when.join(", ")}] ` : ""}${p.code.replace(/\s+/g, " ")} ${p.file.split("/").at(-1)}:${p.line}`);
+  assert.deepEqual(parts("GET /api/invoices"), [
+    "Invoice::query() ->join('visits', 'visits.id', '=', 'invoices.visit_id') ->join('pets', 'pets.id', '=', 'visits.pet_id') ->select('invoices.id', 'invoices.number', 'invoices.total', 'pets.name as pet') InvoiceQuery.php:13",
+    "[if isset($filters['status'])] $this->query->whereIn('invoices.status', (array) $filters['status']) InvoiceQuery.php:27",
+    "[if isset($filters['owner'])] $this->query->where('pets.owner_id', $filters['owner']) InvoiceQuery.php:30",
+    "[if $by is 'total'] $this->query->orderByDesc('invoices.total') InvoiceQuery.php:37",
+    "[otherwise] $this->query->orderByDesc('invoices.issued_on') InvoiceQuery.php:38",
+    "$this->invoices->build($request->all())->paginate() InvoiceController.php:17",
+  ]);
+  assert.deepEqual(parts("GET /api/invoices/late").map((p) => p.replace(/^(.{40}).* /, "$1 ")), ["Invoice::unpaid() InvoiceController.php:23", "$query->whereColumn('paid_total', '<', ' Invoice.php:16", "->where('issued_on', '<', now()->subDays InvoiceController.php:23"]);
+  assert.deepEqual(parts("GET /api/board/filter").slice(1, 2), ["[for each of $filters, if $request->has($name)] $q->where('status', $value) BoardController.php:45"]);
+  assert.equal(parts("GET /api/board/agenda")[0], "[if $request->user_type === 'vet'] Visit::where('vet_id', $request->id) BoardController.php:62");
+  assert.ok(!steps("GET /api/reports/medicines").some((s) => s.built), "one statement stays as it is");
+});
+
+test("a condition that SQL gets only sometimes is marked", () => {
+  const step = steps("GET /api/reports/income").find((s) => s.sqlParts)!;
+  assert.equal(step.sqlParts!.map((p) => p.text).join(""), step.sql);
+  assert.deepEqual(step.sqlParts!.filter((p) => p.sometimes).map((p) => p.text.trim()), ["and b.city = ?"]);
+});
+
+test("joins say which columns they put together, through aliases, closures, queries and SQL", () => {
+  const joins = (id: string) => steps(id).flatMap((s) => s.joins ?? []).map(([a, x, b, y]) => `${a}.${x}=${b}.${y}`);
+  assert.deepEqual(joins("GET /api/visits"), ["pets.id=visits.pet_id", "owners.id=pets.owner_id", "vets.id=visits.vet_id", "invoices.visit_id=visits.id"]);
+  assert.deepEqual(joins("GET /api/reports/partners"), ["owners.email=suppliers.email", "branches.id=owners.branch_id", "branches.name=suppliers.name"]);
+  assert.deepEqual(joins("GET /api/reports/vets"), ["visits.vet_id=vets.id"]);
+  assert.deepEqual(joins("GET /api/board/busy"), ["vets.id=visits.vet_id"]);
+  assert.deepEqual(joins("GET /api/reports/income"), ["invoices.id=payments.invoice_id", "visits.id=invoices.visit_id", "vets.id=visits.vet_id", "branches.id=vets.branch_id"]);
 });

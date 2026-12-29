@@ -26,7 +26,7 @@ test("writes a page that needs nothing else", () => {
 
 test("the page holds the same steps as the JSON, each written once", () => {
   const whole: Result = JSON.parse(run(shop, "--json").stdout), page = data(readFileSync(join(temp, "my map.html"), "utf8"));
-  const back = (numbers: number[]): unknown[] => numbers.map((n) => { const { steps, ...rest } = page.steps[n]; return steps ? { ...rest, steps: back(steps) } : rest; });
+  const back = (numbers: number[]): unknown[] => numbers.map((n) => { const { steps, built, ...rest } = page.steps[n], whole = built ? { ...rest, built: built.map((i: number) => page.parts[i]) } : rest; return steps ? { ...whole, steps: back(steps) } : whole; });
   assert.deepEqual(page.apis.map((a: { steps: number[] }) => back(a.steps)), whole.apis.map((a) => a.steps));
 });
 

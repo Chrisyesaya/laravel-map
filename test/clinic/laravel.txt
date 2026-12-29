@@ -233,3 +233,12 @@ Savepoints of transactions are left out.
   select "medicines".*, "allergies"."pet_id" as "pivot_pet_id", "allergies"."medicine_id" as "pivot_medicine_id", "allergies"."severity" as "pivot_severity" from "medicines" inner join "allergies" on "medicines"."id" = "allergies"."medicine_id" where "allergies"."pet_id" in (1)
   select * from "suppliers" where "suppliers"."id" in (1)
   -> ["M (S)"]
+
+## GET /api/reports/partners?branch=1 => 200
+  select "suppliers"."name", "owners"."phone" from "suppliers" inner join "owners" on "owners"."email" = "suppliers"."email" inner join "branches" on "branches"."id" = "owners"."branch_id" and "branches"."name" = "suppliers"."name" where "branches"."id" = ?
+  -> []
+
+## GET /api/reports/partners => 200
+  select "suppliers"."name", "owners"."phone" from "suppliers" inner join "owners" on "owners"."email" = "suppliers"."email"
+  -> []
+

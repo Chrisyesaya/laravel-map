@@ -31,9 +31,9 @@ export const ROLES = {
   alone: ["Standalone", "No relationships"],
 };
 export function roles(tables) {
-  const used = new Set(tables.flatMap((t) => t.foreign_keys.filter((fk) => fk.table !== t.name).map((fk) => fk.table)));
+  const used = new Set(tables.flatMap((t) => t.foreign_keys.filter((fk) => fk.table !== t.name && !fk.joined).map((fk) => fk.table)));
   return new Map(tables.map((t) => {
-    const out = t.foreign_keys.filter((fk) => fk.table !== t.name);
+    const out = t.foreign_keys.filter((fk) => fk.table !== t.name && !fk.joined);
     const keyed = new Set(out.flatMap((fk) => fk.columns));
     if (out.length > 1 && t.primary_key.length > 1 && t.primary_key.every((c) => keyed.has(c))) return [t.name, "link"];
     return [t.name, out.length ? (used.has(t.name) ? "core" : "leaf") : used.has(t.name) ? "base" : "alone"];
@@ -152,9 +152,18 @@ export function createDiagram(all, options = {}) {
     const many = fk.one_to_one ? `M${x1 + 9 * d1} ${y1 - 5}v10` : `M${x1} ${y1 - 6}L${x1 + 11 * d1} ${y1}L${x1} ${y1 + 6}`;
     const text = `${t.name}.${fk.columns.join(", ")} → ${fk.table}.${fk.ref_columns.join(", ")}\n${say(`${fk.one_to_one ? "At most one" : "Any number"} per ${fk.table}, ${fk.optional ? "optional" : "required"}`)}`;
     const path = rounded(points);
+    if (fk.joined) return s("g", { class: `edge joined ${on ? "on" : active ? "dim" : ""}` }, s("title", null, `${t.name}.${fk.columns[0]} = ${fk.table}.${fk.ref_columns[0]}\n${say("join in a query, without a foreign key")}`),
+      s("path", { class: "hit", d: path }), s("path", { class: "line", d: path }), s("circle", { class: "end dot", cx: x1 + 3 * d1, cy: y1, r: 2.5 }), s("circle", { class: "end dot", cx: x2 + 3 * d2, cy: y2, r: 2.5 }));
     return s("g", { class: `edge ${on ? "on" : active ? "dim" : ""} ${fk.optional ? "optional" : ""}` }, s("title", null, text),
       s("path", { class: "hit", d: path }), s("path", { class: "line", d: path }), s("path", { class: "end", d: many }),
       fk.optional ? s("circle", { class: "end hollow", cx: x2 + 9 * d2, cy: y2, r: 4 }) : s("path", { class: "end", d: `M${x2 + 9 * d2} ${y2 - 5}v10` }));
+  }
+
+  /** The name for a view from far away, where nothing else can be read: large, and on two lines when it is long. */
+  function farName(name, tall) {
+    const words = name.split("_"), cut = words.length > 1 && name.length > 11 && tall >= 72 ? words.map((_, i) => i).slice(1).reduce((best, i) => (Math.abs(words.slice(0, i).join("_").length - name.length / 2) < Math.abs(words.slice(0, best).join("_").length - name.length / 2) ? i : best), 1) : 0;
+    const lines = cut ? [`${words.slice(0, cut).join("_")}_`, words.slice(cut).join("_")] : [name], size = Math.min(tall > HEAD ? 34 : 26, (WIDTH - 20) / (Math.max(...lines.map((l) => l.length)) * 0.62));
+    return s("text", { class: "far-name", "--far": `${size.toFixed(1)}px` }, lines.map((line, i) => s("tspan", { x: 12, y: (tall > HEAD ? 32 : 26) + i * size * 1.02 }, line)));
   }
 
   function drawNode(t) {
@@ -169,14 +178,15 @@ export function createDiagram(all, options = {}) {
     }
     return s("g", { class: `node ${kind.get(t.name)} ${selected === t.name ? "on" : ""} ${near ? "" : "dim"} ${options.touched?.(t.name) ? "touched" : ""}`, id: `n-${t.name}`, "data-name": t.name,
       transform: `translate(${p.x} ${p.y})`, tabindex: "0", role: "button", "aria-pressed": String(selected === t.name),
-      "aria-label": `${t.name}, ${many(t.columns.length, "column")}, ${many(t.foreign_keys.length, "reference")}`,
+      "aria-label": `${t.name}, ${many(t.columns.length, "column")}, ${many(t.foreign_keys.filter((fk) => !fk.joined).length, "reference")}`,
       onkeydown: (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); e.stopPropagation(); select(t.name); } } },
     s("rect", { class: "shade", x: 0, y: 2, width: WIDTH, height: tall, rx: 3 }),
     s("rect", { class: "body", width: WIDTH, height: tall, rx: 3 }),
     s("path", { class: "head", d: columns.length
       ? `M0 ${HEAD}V3a3 3 0 0 1 3 -3H${WIDTH - 3}a3 3 0 0 1 3 3V${HEAD}z`
       : `M0 3a3 3 0 0 1 3 -3H${WIDTH - 3}a3 3 0 0 1 3 3V${HEAD - 3}a3 3 0 0 1 -3 3H3a3 3 0 0 1 -3 -3z` }),
-    s("text", { class: "title", x: 12, y: 24, "--far": `${Math.min(26, (WIDTH - 20) / (t.name.length * 0.62)).toFixed(1)}px` }, clip(t.name, 27)),
+    s("text", { class: "title", x: 12, y: 24 }, clip(t.name, 27)),
+    farName(t.name, tall),
     s("text", { class: "count", x: WIDTH - 10, y: 23, "text-anchor": "end" }, String(t.columns.length)),
     columns.map((c, i) => {
       const top = HEAD + PAD + i * ROW, y = top + 16.5, marked = options.marks?.(t.name, c.name) ?? "", type = c.type.toLowerCase().replaceAll(", ", ","), [label, short] = fitRow(c.name, type);

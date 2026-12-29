@@ -80,4 +80,18 @@ class ReportController extends Controller
             ->groupBy('supplier.name')
             ->map(fn ($medicines) => $medicines->pluck('name'));
     }
+
+    /** Suppliers who are customers as well. No foreign key says that these columns belong together. */
+    public function partners(Request $request)
+    {
+        $query = DB::table('suppliers')->join('owners', 'owners.email', '=', 'suppliers.email');
+
+        if ($request->branch) {
+            $query->join('branches', function ($join) {
+                $join->on('branches.id', '=', 'owners.branch_id')->on('branches.name', '=', 'suppliers.name');
+            })->where('branches.id', $request->branch);
+        }
+
+        return $query->get(['suppliers.name', 'owners.phone']);
+    }
 }

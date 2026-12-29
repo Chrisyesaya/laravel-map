@@ -12,7 +12,8 @@ const EXACT = {
   "Nothing was found in the method itself.": "Tidak ada yang ditemukan di method-nya sendiri.", "Nothing was found in this API.": "Tidak ada yang ditemukan di API ini.",
   "No API was found.": "Tidak ada API yang ditemukan.", "No table was found in this project.": "Tidak ada tabel yang ditemukan di proyek ini.", "This API uses no table that is known.": "API ini tidak memakai tabel yang dikenal.",
   "Show all tables": "Tampilkan semua tabel", "Show all columns": "Tampilkan semua kolom", Fit: "Paskan", "Full screen": "Layar penuh", "Exit full screen": "Keluar dari layar penuh", "← Back": "← Kembali",
-  "A line joins a column to the table that it refers to.": "Garis menghubungkan kolom dengan tabel yang dirujuknya.",
+  "foreign key in the migrations": "foreign key di migration", "join in a query, without a foreign key": "join di query, tanpa foreign key",
+  "The marked part is only there in some cases.": "Bagian yang ditandai hanya ada di kondisi tertentu.", "after an error": "setelah error",
   Next: "Berikutnya", Previous: "Sebelumnya", Show: "Tampilkan", "No API": "Tidak ada API", "All columns": "Semua kolom", "No model": "Tanpa model", Tables: "Tabel", APIs: "API", Search: "Cari", Column: "Kolom", Language: "Bahasa",
   "Changes it": "Mengubahnya", "Deletes from it": "Menghapus isinya", "Reads it": "Membacanya", "Sends it in the answer": "Mengirimnya di jawaban",
   "No migration makes this table, so only the columns that the code names are listed.": "Tabel ini tidak dibuat oleh migration, jadi hanya kolom yang disebut di kode yang tercantum.",
@@ -91,7 +92,7 @@ const PATTERNS = [
   [/^Answer (\d+), without content$/, "Jawab $1, tanpa isi"], [/^Answer with ([^]+)$/, "Jawab dengan $1"], [/^Answer from (.+)$/, "Jawab dari $1"], [/^Answer ([^]+)$/, "Jawab $1"], [/^Stop with ([^]+)$/, "Berhenti dengan $1"], [/^Throw ([^]+)$/, "Lempar $1"],
   [/^from ([\w]+\(\))$/, "dari $1"], [/^with a page$/, "dengan halaman"], [/^with ([^]+)$/, "dengan $1"], [/^(\d+), without content$/, "$1, tanpa isi"], [/^from the page$/, "dari halaman"],
   [/^May the user ([^?]*)\?([^]*)$/, "Bolehkah user $1?$2"], [/^(\S+) reacts to ([^]+)$/, "$1 bereaksi pada $2"], [/^(\S+) reacts$/, "$1 bereaksi"], [/^(\S+) shapes the answer$/, "$1 membentuk jawabannya"], [/^the page (.+)$/, "halaman $1"], [/^(.+) is thrown$/, "$1 dilempar"],
-  [/^for each of (?:the )?([^]+)$/, "untuk tiap $1"], [/^while ([^]+)$/, "selama $1"], [/^([^]+) is not in the cache$/, "$1 belum ada di cache"],
+  [/^for each of (?:the )?([^]+)$/, "untuk tiap $1"], [/^while ([^]+)$/, "selama $1"], [/^if ([^]+) is ('[^']*'|"[^"]*"|[\w:]+)$/, "jika $1 adalah $2"], [/^if ([^]+)$/, "jika $1"], [/^unless ([^]+)$/, "kecuali $1"], [/^([^]+) is not in the cache$/, "$1 belum ada di cache"],
   // what is not known
   [/^(.+) (?:is|are) chosen while running; at most ([^]+)$/, (m, what, most) => `${CHOSEN[what] ?? what} dipilih saat berjalan; paling banyak ${most}`],
   [/^Which of (\d+) pages is shown here is chosen while running$/, "Yang mana dari $1 halaman yang tampil di sini dipilih saat berjalan"],

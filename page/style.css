@@ -79,6 +79,9 @@ main > .flow > .step:first-child > .box { border-top: 0; }
 .place:hover { color: var(--accent); text-decoration: underline; }
 .query { margin: 0; font: 12px/1.55 var(--mono); color: var(--ink); white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 4; max-height: 340px; overflow: auto; }
 .arrow { white-space: nowrap; }
+.built { display: grid; gap: 4px; } .built .line { flex-wrap: nowrap; } .built .query { flex: 1 1 auto; min-width: 0; } .built .place { flex: 0 0 auto; max-width: 40%; text-align: right; }
+.sometimes { border-left: 1px solid var(--line-strong); padding-left: 10px; } .when { margin: 0; color: var(--muted); font: 12px/1.55 var(--mono); overflow-wrap: anywhere; }
+.query mark { background: var(--warn-soft); color: inherit; }
 .touch { display: flex; flex-wrap: wrap; gap: 0 12px; align-items: baseline; }
 .cols { font: 12px/18px var(--mono); overflow-wrap: anywhere; color: var(--muted); }
 .cols b { font: 600 12px var(--sans); }
@@ -113,6 +116,8 @@ main section { display: grid; gap: 6px; }
 .bar button { border: 1px solid var(--line-strong); border-radius: 6px; background: var(--surface); padding: 2px 10px; }
 .legend { display: flex; gap: 12px; flex: 1; }
 .legend li { display: flex; gap: 5px; align-items: center; }
+.lines { display: flex; flex-wrap: wrap; gap: 2px 14px; color: var(--muted); } .lines li { display: flex; gap: 6px; align-items: center; } .lines li[hidden] { display: none; }
+.sample { width: 24px; border-top: 1.5px solid var(--line-strong); } .sample.joined { border-top-style: dashed; }
 .mark { font: 700 12px/17px var(--mono); font-style: normal; }
 .mark.read { color: var(--read); } .mark.write { color: var(--write); } .mark.sent { color: var(--sent); }
 .check { display: flex; gap: 6px; align-items: center; }
@@ -133,11 +138,11 @@ main section { display: grid; gap: 6px; }
 .node .letter { font-size: 12.5px; font-weight: 700; }
 .node .letter.R { fill: var(--read); } .node .letter.W { fill: var(--write); } .node .letter.S { fill: var(--sent); }
 .node .lit { fill: none; }
-.far .node text { display: none; } .far .node .title { display: inline; font-size: var(--far); }
+.far .node text { display: none; } .node .far-name { display: none; font-weight: 700; font-size: var(--far); } .far .node .far-name { display: inline; } .far .node .head { fill: transparent; stroke: none; } .far .node .letter, .far .node .lit { display: none; }
 .node:focus { outline: none; } .node:focus-visible .body { stroke: var(--accent); stroke-width: 2.5; }
 .edge path, .edge circle { fill: none; stroke: var(--line-strong); stroke-width: 1.5; }
 .edge .hit { stroke: transparent; stroke-width: 12; }
-.edge.optional .line { stroke-dasharray: 5 4; } .edge .hollow { fill: var(--bg); }
+.edge.joined .line { stroke-dasharray: 5 4; } .edge .hollow { fill: var(--bg); } .edge .dot { fill: var(--line-strong); stroke: none; } .edge.on .dot { fill: var(--accent); }
 .edge.on .line, .edge.on .end { stroke: var(--accent); stroke-width: 2; }
 .dim { opacity: .35; }
 
@@ -175,7 +180,7 @@ body.wide, body.editor.wide { display: grid; height: 100vh; grid-template: minma
 body.wide > :not(.diagram) { display: none; }
 body.wide .diagram, body.editor.wide .diagram { border: 0; grid-area: 1 / 1; }
 body.wide .stage { height: auto; flex: 1; }
-.lines { display: none; } body.every .legend { display: none; } body.every .lines { display: block; flex: 1; color: var(--muted); } body.every .check { display: none; }
+body.every .legend { display: none; } body.every .lines { flex: 1; } body.every .check { display: none; }
 .check-columns { display: none; } body.every .check-columns { display: flex; gap: 6px; align-items: center; }
 /* moving the diagram is not selecting its text */
 .diagram { user-select: none; -webkit-user-select: none; } .stage :focus:not(:focus-visible) { outline: none; }
