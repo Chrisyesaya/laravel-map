@@ -98,7 +98,7 @@ main > .flow > .step:first-child > .box { border-top: 0; }
 .entry { display: grid; grid-template-columns: minmax(90px, 26%) minmax(0, 1fr); gap: 2px 14px; padding: 7px 0; border-bottom: 1px solid var(--line); }
 .entry:last-child { border-bottom: 0; }
 .entry .table { text-align: left; align-self: start; overflow-wrap: anywhere; }
-.entry dl { margin: 0; display: grid; grid-template-columns: 86px minmax(0, 1fr); gap: 1px 10px; }
+.entry dl { margin: 0; display: grid; grid-template-columns: 100px minmax(0, 1fr); gap: 1px 10px; }
 .entry dt { font-weight: 600; } .entry dd { margin: 0; overflow-wrap: anywhere; }
 .entry .read { color: var(--read); } .entry .write { color: var(--write); } .entry .sent { color: var(--sent); } .entry .delete { color: var(--bad); }
 

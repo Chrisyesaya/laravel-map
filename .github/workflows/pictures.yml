@@ -31,7 +31,7 @@ jobs:
       - name: Film
         id: film
         continue-on-error: true
-        run: VSCODE_PATH="$RUNNER_TEMP/code" xvfb-run -a -s "-screen 0 1360x800x24" node vscode/film/film.mjs "$RUNNER_TEMP/pictures"
+        run: VSCODE_PATH="$RUNNER_TEMP/code" xvfb-run -a -s "-screen 0 1440x810x24" node vscode/film/film.mjs "$RUNNER_TEMP/pictures"
       - name: Keep the result
         env: { TOKEN: "${{ github.token }}" }
         run: |

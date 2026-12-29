@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import puppeteer from "puppeteer-core";
 
-const [W, H] = [1360, 800], out = resolve(process.argv[2] ?? "pictures"), code = process.env.VSCODE_PATH;
+const [W, H] = [1440, 810], out = resolve(process.argv[2] ?? "pictures"), code = process.env.VSCODE_PATH;
 const temp = mkdtempSync(join(tmpdir(), "film-")), project = join(temp, "clinic"), wait = (ms) => new Promise((r) => setTimeout(r, ms));
 mkdirSync(out, { recursive: true });
 cpSync(new URL("../../test/clinic", import.meta.url), project, { recursive: true });
@@ -48,15 +48,15 @@ try {
   await wait(700);
   await click(await middle(icon));
   await wait(900);
-  await click(await middle(await row("VisitController"), 0.3));
+  await click(await middle(await row("InvoiceController"), 0.3));
   await wait(700);
-  await click(await middle(await row("GET /api/visits"), 0.3));
+  await click(await middle(await row("GET /api/invoices"), 0.3));
   const frame = await map();
   await wait(1600);
   still("api.png");
   const main = await frame.$("main");
   await to(await middle(main), 500);
-  for (let i = 0; i < 5; i++) { x("click", 5); await wait(170); }
+  for (let i = 0; i < 4; i++) { x("click", 5); await wait(170); }
   await wait(1700);
   still("steps.png");
   await page.hover(".pane-header").catch(() => {});
