@@ -192,6 +192,10 @@ Found in Koel, Monica, BookStack, Crater and Firefly III:
 
 ### Added
 
+- Each step that asks the database shows its query, as it is written in the PHP. It is in `--json` too, as `code`.
+- An API begins with **Tables and columns**: what it reads, changes, deletes and answers with, table by table.
+- The steps and the diagram are drawn anew, with less around the text. In the diagram, R, W and S each have their own place, so that a
+  table can be read downwards.
 - A button above the lists in VS Code shows all tables as one diagram, over the whole editor, without an API to pick first.
 - **Full screen** above the diagram gives it all the space there is, also in VS Code. `Escape` goes back.
 - The page puts the APIs of a controller together, says how many a search finds, and leads back with the back button of the

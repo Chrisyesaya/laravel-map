@@ -22,6 +22,8 @@ export interface Step {
   /** More tables of the same query. */
   also?: { table: string; reads: string[]; writes: string[] }[];
   sql?: string;
+  /** The PHP that asks the database, as it is written. */
+  code?: string;
   file: string;
   line: number;
   steps?: Step[];
@@ -616,7 +618,9 @@ export class Tracer {
   private masks = new Map<string, string>();
   private at(step: Omit<Step, "file" | "line">, scope: Scope, node: Node): Step {
     // What a package does is shown where the project calls it.
-    return scope.file.described && this.entry ? this.step(step, this.entry.file, this.entry.line) : this.step(step, scope.file, node.loc?.start.line ?? 0);
+    if (scope.file.described && this.entry) return this.step(step, this.entry.file, this.entry.line);
+    const code = step.table && !step.sql ? asked(node) : "";
+    return this.step(code ? { ...step, code: this.masked(code) } : step, scope.file, node.loc?.start.line ?? 0);
   }
   /** Where the code of the project went into a package that is described in packages.ts. */
   private entry: { file: File; line: number } | null = null;
@@ -4269,6 +4273,19 @@ export function mask(code: string): string {
 
 /** The code as it is written, on one line and not too long. */
 const SOURCES = new WeakMap<object, string>();
+/** The code of a query with its line breaks, without the space that all lines after the first begin with. */
+function asked(node: Node): string {
+  let known = ASKED.get(node);
+  if (known !== undefined) return known;
+  const lines = String(node.loc?.source ?? "").trim().replace(/;$/, "").split(/\r?\n/), rest = lines.slice(1).filter((l) => l.trim());
+  const space = Math.min(...rest.map((l) => /^\s*/.exec(l)![0].length), 99);
+  known = [lines[0], ...lines.slice(1).map((l) => (rest.length ? `${rest[0].trim().startsWith("->") ? "    " : ""}${l.slice(space)}` : l))].slice(0, 16).join("\n");
+  if (lines.length > 16) known += "\n…";
+  if (known.length > 1200) known = `${known.slice(0, 1200)}…`;
+  ASKED.set(node, known);
+  return known;
+}
+const ASKED = new WeakMap<Node, string>();
 function source(node: Node): string {
   if (!node) return "";
   let known = SOURCES.get(node);

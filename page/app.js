@@ -84,7 +84,7 @@ function place(step) {
   return h("a", { class: "place", href: DATA.root ? `vscode://file/${encodeURI(`${DATA.root}/${step.file}`)}:${step.line}` : null, title: DATA.root ? `Open ${step.file}, line ${step.line}, in VS Code` : `${step.file}, line ${step.line}` }, `${file}:${step.line}`);
 }
 function columns(step) {
-  const list = (names, kind) => names?.length > 0 && h("span", { class: `cols ${kind}` }, h("b", null, kind === "write" ? "changes" : "uses"), ` ${names.join(", ")}`);
+  const list = (names, kind) => names?.length > 0 && h("span", { class: `cols ${kind}` }, h("b", null, kind === "write" ? "changes" : "reads"), ` ${names.join(", ")}`);
   return parts(step).map((p) => h("div", { class: "touch" }, h("button", { class: "table", type: "button", onclick: () => openTable(p.table) }, p.table), list(p.reads, "read"), list(p.writes, "write")));
 }
 const sizes = new Map();
@@ -97,10 +97,13 @@ function folding(title, steps, open) {
   fill();
   return box;
 }
-function stepView(step) {
+/** PHP that may break before an arrow, and never inside one. */
+const php = (code) => code.split("->").flatMap((part, i) => (i ? [h("wbr"), h("span", { class: "arrow" }, "->"), part] : [part]));
+function stepView(step, i, all) {
   const inner = step.steps?.length > 0, folded = inner && (["call", "job", "event", "observer"].includes(step.kind) && size(step.steps) > 8 || step.kind === "auth");
-  const box = h("div", { class: "box" }, h("div", { class: "line" }, h("span", { class: "kind" }, NAMES[step.kind]), h("span", { class: ["if", "loop", "leave"].includes(step.kind) ? "text code" : "text" }, ["respond", "stop"].includes(step.kind) ? breaking(step.text.replace(/^(Answer|Stop) /, "")) : breaking(step.text)), place(step)), columns(step),
-    step.sql && h("details", { class: "sql" }, h("summary", null, "SQL"), h("pre", null, step.sql)));
+  // with('items.product') is one query in the code and three steps here: it is written once
+  const last = all[i - 1], code = step.code && !(last?.code === step.code && last.line === step.line) ? step.code : null;
+  const box = h("div", { class: "box" }, h("span", { class: "kind" }, NAMES[step.kind]), h("div", { class: "what" }, h("div", { class: "line" }, h("span", { class: ["if", "loop", "leave"].includes(step.kind) ? "text code" : "text" }, ["respond", "stop"].includes(step.kind) ? breaking(step.text.replace(/^(Answer|Stop) /, "")) : breaking(step.text)), place(step)), code && h("pre", { class: "query" }, php(code)), step.sql && h("details", { class: "sql", open: step.sql.length < 400 }, h("summary", null, "SQL"), h("pre", { class: "query" }, step.sql)), columns(step)));
   const item = h("li", { class: `step ${GROUP[step.kind] ?? ""}` }, box,
     inner && folding(step.kind === "if" ? "then" : step.kind === "transaction" ? "inside the transaction" : step.kind === "loop" ? "each time" : many(size(step.steps), "step"), step.steps, !folded));
   if (step.table) {
@@ -145,16 +148,28 @@ function doubtBar(api, flow) {
 /** A step that adds something to a table whose name is not known, such as an API token. */
 const addsUnnamed = (steps) => steps.some((s) => (s.kind === "create" && !s.table) || addsUnnamed(s.steps ?? []));
 
+/** Every table of the API with its columns, each named once, before the steps that use them. */
+function ledger(api) {
+  const used = own(api);
+  if (!used.length) return null;
+  const line = (name, columns, kind) => columns.length > 0 && [h("dt", { class: kind }, name), h("dd", { class: "code" }, columns.join(", "))];
+  const rows = used.map((t) => h("div", { class: "entry" }, h("button", { class: "table", type: "button", onclick: () => openTable(t.name) }, t.name),
+    h("dl", null, line("Reads", t.read, "read"), line("Changes", t.write, "write"), line("Answers with", t.sent, "sent"), t.actions.includes("delete") && [h("dt", { class: "delete" }, "Deletes"), h("dd", null, "rows")],
+      !t.read.length && !t.write.length && !t.sent.length && !t.actions.includes("delete") && [h("dt", null, "Reads"), h("dd", { class: "muted" }, "rows, without naming a column")])));
+  return h("details", { class: "ledger", open: used.length <= 8 }, h("summary", null, h("h2", null, "Tables and columns")), rows);
+}
+
 function apiView(api) {
   const changed = own(api).filter((t) => t.write.length || t.actions.includes("delete")), before = api.steps.slice(0, api.before), flow = flowView(api.steps.slice(api.before));
   // Nearly every API of a project has the same middleware, so it waits behind one line.
   const said = `Before it: ${many(before.length, "step")} of middleware or the constructor${api.unsureBefore ? `, with ${many(api.unsureBefore, "place")} that could not be followed for certain` : ""}`;
   return [
     h("header", null, h("h1", null, method(api.method), " ", h("span", { class: "code" }, breaking(api.uri))),
-      h("p", { class: "muted" }, breaking(api.handler), " · ", place(api), api.middleware.length > 0 && [" · ", h("span", { title: api.middleware.join("\n") }, `after ${api.middleware.map(short).join(", ")}`)]),
-      h("p", null, changed.length ? ["Changes ", changed.map((t, i) => [i > 0 && ", ", h("button", { class: "table", type: "button", onclick: () => openTable(t.name) }, t.name)])] : addsUnnamed(api.steps) ? "Adds to a table that the project does not name" : "Changes nothing",
-        `, uses ${many(own(api).length, "table")}.`)),
+      h("p", { class: "muted" }, breaking(api.handler), " in ", place(api), api.middleware.length > 0 && h("span", { title: api.middleware.join("\n") }, `, after ${api.middleware.map(short).join(", ")}`)),
+!changed.length && h("p", null, addsUnnamed(api.steps) ? "Adds to a table that the project does not name." : "Changes nothing.")),
     api.unsure > 0 && doubtBar(api, flow),
+    ledger(api),
+    h("h2", null, "Steps"),
     before.length > 0 && folding(said, before, false),
     flow.children.length ? flow : h("p", { class: "empty" }, before.length ? "Nothing was found in the method itself." : "Nothing was found in this API."),
   ];
@@ -171,7 +186,7 @@ function tableView(name) {
   const section = (title, list, kind) => h("section", null, h("h2", null, title, h("span", { class: "muted" }, ` ${list.length}`)),
     list.length ? h("ul", { class: "uses" }, list.map((u) => row(u, kind))) : h("p", { class: "muted" }, "No API"));
   return [
-    h("header", null, h("h1", { class: "code" }, name), h("p", { class: "muted" }, table?.model ? `Model ${table.model}` : "No model", " · ", table?.place && `${table.place} · `, many(uses.length, "API")),
+    h("header", null, h("h1", { class: "code" }, name), h("p", { class: "muted" }, `${table?.model ? `Model ${table.model}` : "No model"}${table?.place ? `, ${table.place}` : ""}. Used by ${many(uses.length, "API")}.`),
       checks > 0 && h("p", { class: "muted" }, `Middleware also uses it before ${many(checks, "other API")}.`),
       around > 0 && h("p", { class: "muted" }, `Middleware changes ${state.column ?? "it"} before ${many(around, "API")}.`),
       table?.inferred && h("p", { class: "muted" }, "No migration makes this table, so only the columns that the code names are listed.")),
